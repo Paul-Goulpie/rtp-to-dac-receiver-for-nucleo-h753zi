@@ -12,6 +12,7 @@ clock drift between each sender and the receiver is measured and compensated loc
   by DMA**: no resampling, no interrupt per sample
 - Board clock measured against the 32 kHz crystal: neither the internal
   oscillator nor the ST-LINK clock is accurate enough
+- CPU at 480 MHz (`make CPU_MHZ=384` for silicon revision Y)
 - Zero-copy reception, from the Ethernet DMA buffer to the audio ring
 - Debug shell on the ST-LINK serial port (115200 baud)
 - **Web page** with state, oscilloscope and settings
@@ -20,7 +21,7 @@ clock drift between each sender and the receiver is measured and compensated loc
 
 > **Status.** Tested on a NUCLEO-H753ZI (silicon revision V) with a GStreamer
 > sender on a direct Ethernet link: 1.00 ms on both channels, no packet lost, about
-> 10 % CPU with two streams. The analog signals have not been measured.
+> 9 % CPU with two streams. The analog signals have not been measured.
 > Details and results: [Testing](docs/en/testing.md).
 
 ## Quick start

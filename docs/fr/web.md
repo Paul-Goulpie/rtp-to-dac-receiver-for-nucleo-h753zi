@@ -52,22 +52,23 @@ verrou qui compte. Il est gardé court :
 
 Le `httpd` de lwIP n'a pas été retenu, car il prépare ses réponses en tenant le verrou.
 
-Mesures avec `tests/board/web_test.py`, deux flux, 30 s par ligne. Le test date aussi les
+Mesures avec `tests/board/web_test.py`, CPU à 480 MHz, deux flux, 30 s par ligne. Le test date aussi les
 paquets à leur départ du PC, pour séparer ses propres retards de ceux de la carte :
 
 | Paquets | Requêtes | CPU | Pire retard ajouté après le PC | Entrée lwIP la plus longue |
 |---------|----------|-----|--------------------------------|----------------------------|
-| 250 µs | aucune | 10 % | 1 à 25 µs, une fois 120 µs | 19 µs |
-| 250 µs | une page ouverte | 10,5 % | 6 µs | 56 µs |
-| 250 µs | 240 par seconde, 770 ko/s | 19 % | 22 µs | 63 µs |
-| 1 ms | aucune | 3 % | 4 à 49 µs | 15 µs |
-| 1 ms | une page ouverte | 3,5 % | 11 µs | 54 µs |
-| 1 ms | 240 par seconde, 770 ko/s | 12 % | 12 µs | 59 µs |
+| 250 µs | aucune | 8,5 % | 4 à 23 µs | 13 µs |
+| 250 µs | une page ouverte | 8,8 % | 5 µs, une fois 211 µs | 46 µs |
+| 250 µs | 240 par seconde, 780 ko/s | 15,5 % | 90 µs | 54 µs |
+| 1 ms | aucune | 2,6 % | 2 à 16 µs | 12 µs |
+| 1 ms | une page ouverte | 2,9 % | 22 µs | 42 µs |
+| 1 ms | 240 par seconde, 770 ko/s | 9,5 % | 39 µs | 52 µs |
 
 La latence ne change pas, aucun paquet n'a été perdu et le tick audio reste sous 3 µs.
-Les essais où le PC a émis avec plus de 900 µs de retard sont exclus de la colonne des
-retards, car la carte ne mesure pas les paquets arrivés trop tard.
+Aucun échantillon n'a été masqué avec des paquets de 250 µs. Avec des paquets de 1 ms, il
+y en a eu de 4 à 57 à chaque essai, avec et sans requêtes : à chaque fois, le PC avait
+émis des paquets plus tard que les 250 µs de marge. Dans d'autres essais, son retard a
+atteint 2,9 ms.
 
-Des échantillons masqués sont apparus dans plusieurs essais, avec et sans requêtes : à
-chaque fois, le PC avait émis des paquets plus tard que la marge ne le permet (jusqu'à
-2,9 ms).
+Au-delà de 6 connexions simultanées toutes occupées, les nouvelles sont refusées ; une
+page ouverte dans un navigateur en occupe une ou deux.

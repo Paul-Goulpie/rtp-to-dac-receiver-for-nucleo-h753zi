@@ -4,12 +4,12 @@ audioDma: Miscellaneous.CircularDma @ sysbus 0x40020000
     [0-7] -> nvic@[11-17, 47]
 
 sampleTimer: Miscellaneous.SampleTimer @ sysbus 0x40001000
-    frequency: 192000000
+    frequency: 240000000
     UpdateRequest -> audioDma@1
     Trigger -> dac@0
 
 sampleTimer2: Miscellaneous.SampleTimer @ sysbus 0x40001400
-    frequency: 192000000
+    frequency: 240000000
     UpdateRequest -> audioDma@3
     Trigger -> dac@1
 

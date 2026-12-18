@@ -6,15 +6,21 @@
 #define APP_CONFIG_H
 
 /* --- Clocks (see board.c) --- */
-#define CPU_HZ              384000000u
-#define HCLK_HZ             192000000u
-#define PCLK1_HZ            96000000u
-#define TIM_APB1_HZ         192000000u
+#ifndef CPU_MHZ
+#define CPU_MHZ             480u /* or 384, see the Makefile */
+#endif
+#if CPU_MHZ != 480 && CPU_MHZ != 384
+#error "CPU_MHZ must be 480 or 384"
+#endif
+#define CPU_HZ              (CPU_MHZ * 1000000u)
+#define HCLK_HZ             (CPU_HZ / 2u)
+#define PCLK1_HZ            (CPU_HZ / 4u)
+#define TIM_APB1_HZ         (CPU_HZ / 2u)
 
 /* --- Audio --- */
 #define AUDIO_CHANNELS      2u /* DAC channels, one RTP stream each */
 #define AUDIO_FS_HZ         48000u
-#define AUDIO_PERIOD_NOM    (TIM_APB1_HZ / AUDIO_FS_HZ) /* 4000, exact */
+#define AUDIO_PERIOD_NOM    (TIM_APB1_HZ / AUDIO_FS_HZ) /* 5000 or 4000, exact */
 #define AUDIO_TICK_SAMPLES  12u                         /* 250 us control tick */
 #define AUDIO_LATENCY       48u /* packet + margin + DAC, samples (1 ms) */
 #define AUDIO_MARGIN_MIN    12u /* minimum arrival margin, samples (250 us) */

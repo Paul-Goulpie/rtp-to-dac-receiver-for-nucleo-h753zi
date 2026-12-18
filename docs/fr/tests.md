@@ -32,6 +32,9 @@ environ trois minutes et remet les réglages des flux. Résultats : [Interface w
 
 ## Résultats sur carte
 
+Les tableaux de flux ci-dessous ont été mesurés à 384 MHz, les temps d'exécution aux deux
+fréquences. À 480 MHz, deux flux donnent la même latence : voir [Interface web](web.md).
+
 NUCLEO-H753ZI révision V, émetteur GStreamer sur PC, liaison directe à 100 Mbit/s :
 
 | Flux | Latence | Gigue | Perdus / en retard / masqués |
@@ -70,12 +73,17 @@ probablement du PC émetteur.
 
 ### Temps d'exécution
 
-| Étape | Moyenne | Maximum |
-|-------|---------|---------|
-| interruption vers tâche | 1,4 µs | 18,2 µs |
-| entrée lwIP | 4,8 µs | 13,3 µs |
-| RTP et jitter buffer | 3,5 µs | 6,4 µs |
-| tick audio (toutes les 250 µs, pour chaque canal) | 1,7 µs | 2,1 µs |
+| Étape | 384 MHz, moyenne | 480 MHz, moyenne | 480 MHz, maximum |
+|-------|------------------|------------------|------------------|
+| interruption vers tâche | 1,4 µs | 1,5 µs | 22,3 µs |
+| entrée lwIP | 4,9 µs | 4,1 µs | 12,4 µs |
+| RTP et jitter buffer | 3,7 µs | 3,1 µs | 5,4 µs |
+| tick audio (toutes les 250 µs, pour chaque canal) | 1,7 µs | 1,4 µs | 1,9 µs |
+| charge CPU | 9,9 % | 8,5 % | - |
+
+Deux flux, paquets de 250 µs, aucune requête web. Le gain est sans doute inférieur au rapport des
+horloges (1,25) là où le temps est passé dans les périphériques et la SRAM D2, qui tournent
+à la moitié de l'horloge du CPU au plus.
 
 Vérifiés aussi : DHCP, ping, filtrage multicast, codes envoyés au DAC avec la
 tonalité de test (lus par SWD), programmation et GDB.

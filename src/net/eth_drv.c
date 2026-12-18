@@ -67,7 +67,7 @@ static bool mdio_wait(void)
 
 static void mdio_start(uint32_t reg, uint32_t op)
 {
-    /* MDC = HCLK / 102 = 1.9 MHz */
+    /* MDC = HCLK / 102 = 2.4 MHz at most (limit: 2.5) */
     ETH->MACMDIOAR = (PHY_ADDR << ETH_MACMDIOAR_PA_Pos) | (reg << ETH_MACMDIOAR_RDA_Pos) |
                      ETH_MACMDIOAR_CR_DIV102 | op | ETH_MACMDIOAR_MB;
 }

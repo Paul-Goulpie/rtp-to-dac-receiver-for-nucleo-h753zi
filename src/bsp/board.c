@@ -2,18 +2,59 @@
 
 #include "app_config.h"
 
+static void led_init(void)
+{
+    /* LD1 PB0 (green), LD2 PE1 (yellow), LD3 PB14 (red) */
+    MODIFY_REG(GPIOB->MODER, (3u << (0 * 2)) | (3u << (14 * 2)),
+               (1u << (0 * 2)) | (1u << (14 * 2)));
+    MODIFY_REG(GPIOE->MODER, 3u << (1 * 2), 1u << (1 * 2));
+}
+
 /*
  * HSI 64 MHz / 8, or HSE 8 MHz from the ST-LINK (make CLOCK=hse) -> PLL1 x96 /2
- * -> 384 MHz CPU, 192 MHz AXI/AHB, 96 MHz APB. The APB1 timers run at 192 MHz, an exact multiple of 48 kHz.
+ * -> CPU, /2 -> AXI/AHB, /2 -> APB. The APB1 timers run at half the CPU clock, an
+ * exact multiple of 48 kHz:
  *
- * 384 MHz only needs voltage scale 1, so it is valid on every silicon
- * revision (480 MHz requires revision V and VOS0).
+ *   CPU_MHZ  VCO  AXI, timers  APB  voltage      flash
+ *   480      960  240          120  VOS0 boost   4 wait states
+ *   384      768  192           96  VOS1         2 wait states
+ *
+ * VOS0 does not exist on the first silicon revisions (Y and older).
  */
-static void clock_init(void)
+#define PLL_N (CPU_MHZ / 4u) /* 8 MHz x N / 2 */
+#if CPU_MHZ == 480
+#define FLASH_WS FLASH_ACR_LATENCY_4WS
+#else
+#define FLASH_WS FLASH_ACR_LATENCY_2WS
+#endif
+
+static void voltage_init(void)
 {
     /* Voltage scaling 1 (the LDO supply was selected by ExitRun0Mode) */
     MODIFY_REG(PWR->D3CR, PWR_D3CR_VOS, PWR_D3CR_VOS_0 | PWR_D3CR_VOS_1);
     while ((PWR->D3CR & PWR_D3CR_VOSRDY) == 0u) { }
+
+#if CPU_MHZ == 480
+    if ((DBGMCU->IDCODE >> DBGMCU_IDCODE_REV_ID_Pos) < 0x2000u) {
+        /* Too old for 480 MHz: steady red LED, build with CPU_MHZ=384 */
+        RCC->AHB4ENR |= RCC_AHB4ENR_GPIOBEN;
+        (void)RCC->AHB4ENR;
+        led_init();
+        led_set(LED_RED, true);
+        for (;;) { }
+    }
+    /* Overdrive on top of scale 1 gives scale 0 */
+    RCC->APB4ENR |= RCC_APB4ENR_SYSCFGEN;
+    (void)RCC->APB4ENR;
+    SYSCFG->PWRCR |= SYSCFG_PWRCR_ODEN;
+    (void)SYSCFG->PWRCR;
+    while ((PWR->D3CR & PWR_D3CR_VOSRDY) == 0u) { }
+#endif
+}
+
+static void clock_init(void)
+{
+    voltage_init();
 
 #ifdef CLOCK_SOURCE_HSI
     /* Already running: it is the reset clock */
@@ -24,18 +65,17 @@ static void clock_init(void)
     while ((RCC->CR & RCC_CR_HSERDY) == 0u) { }
     RCC->PLLCKSELR = (1u << RCC_PLLCKSELR_DIVM1_Pos) | RCC_PLLCKSELR_PLLSRC_HSE;
 #endif
-    /* 8-16 MHz input range, wide VCO (768 MHz), P output only */
+    /* 8-16 MHz input range, wide VCO, P output only */
     RCC->PLLCFGR = RCC_PLLCFGR_PLL1RGE_3 | RCC_PLLCFGR_DIVP1EN;
-    RCC->PLL1DIVR = ((96u - 1u) << RCC_PLL1DIVR_N1_Pos) |
+    RCC->PLL1DIVR = ((PLL_N - 1u) << RCC_PLL1DIVR_N1_Pos) |
                     ((2u - 1u) << RCC_PLL1DIVR_P1_Pos) |
                     ((2u - 1u) << RCC_PLL1DIVR_Q1_Pos) |
                     ((2u - 1u) << RCC_PLL1DIVR_R1_Pos);
     RCC->CR |= RCC_CR_PLL1ON;
     while ((RCC->CR & RCC_CR_PLL1RDY) == 0u) { }
 
-    /* Flash: 2 wait states, highest programming delay (192 MHz AXI, VOS1) */
-    FLASH->ACR = FLASH_ACR_LATENCY_2WS | FLASH_ACR_WRHIGHFREQ_1;
-    while ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_ACR_LATENCY_2WS) { }
+    FLASH->ACR = FLASH_WS | FLASH_ACR_WRHIGHFREQ_1;
+    while ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_WS) { }
 
     RCC->D1CFGR = RCC_D1CFGR_HPRE_DIV2 | RCC_D1CFGR_D1PPRE_DIV2;
     RCC->D2CFGR = RCC_D2CFGR_D2PPRE1_DIV2 | RCC_D2CFGR_D2PPRE2_DIV2;
@@ -85,14 +125,6 @@ static void dma_section_clear(void)
     for (uint32_t *p = _sdma; p < _edma;) {
         *p++ = 0;
     }
-}
-
-static void led_init(void)
-{
-    /* LD1 PB0 (green), LD2 PE1 (yellow), LD3 PB14 (red) */
-    MODIFY_REG(GPIOB->MODER, (3u << (0 * 2)) | (3u << (14 * 2)),
-               (1u << (0 * 2)) | (1u << (14 * 2)));
-    MODIFY_REG(GPIOE->MODER, 3u << (1 * 2), 1u << (1 * 2));
 }
 
 void board_init(void)

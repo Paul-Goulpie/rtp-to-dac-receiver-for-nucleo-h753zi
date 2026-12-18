@@ -11,8 +11,11 @@
 #include "rtp_parse.h"
 
 #define FS        48000.0
-#define TIM_HZ    192000000.0
-#define NOM       4000u
+#ifndef CPU_MHZ
+#define CPU_MHZ   480
+#endif
+#define TIM_HZ    (CPU_MHZ * 0.5e6)
+#define NOM       (CPU_MHZ * 1000u / 96u) /* timer ticks per sample */
 #define TICK      12u
 #define MAXQ      4096
 

@@ -81,16 +81,25 @@ pair that must stay sample-exact needs a single two-channel stream, not supporte
 
 ## Clocks
 
-HSI 64 MHz / 8 → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
+HSI 64 MHz / 8 → PLL1 → CPU 480 MHz, AHB 240 MHz, APB 120 MHz, timers 240 MHz.
 
-192 MHz / 48 kHz = **4000 exactly**, so one timer step is 250 ppm. 384 MHz only
-needs voltage scale 1 and therefore works on all silicon revisions (480 MHz
-requires revision V).
+240 MHz / 48 kHz = **5000 exactly**, so one timer step is 200 ppm. 480 MHz is the maximum
+of the chip. It needs voltage scale 0 (boost) and 4 flash wait states.
+
+| Build | CPU | Timers | Ticks per sample | Use |
+|-------|-----|--------|------------------|-----|
+| `make` | 480 MHz | 240 MHz | 5000 | silicon revisions X and V |
+| `make CPU_MHZ=384` | 384 MHz | 192 MHz | 4000 | older revisions (Y), lower consumption |
+| `make CLOCK=hse` | 384 MHz | 192 MHz | 4000 | ST-LINK clock, see below |
+
+On a revision that cannot run at 480 MHz, the firmware stops at startup with the red LED
+on. The HSI of the test board is 0.3 % fast, so the CPU really runs at 481.4 MHz.
 
 ### Neither source is a crystal
 
 The PLL runs from the internal oscillator (HSI) by default. `make CLOCK=hse` selects
-the 8 MHz clock that the ST-LINK provides on the Nucleo. Both are thousands of ppm
+the 8 MHz clock that the ST-LINK provides on the Nucleo, at 384 MHz only: being 1.7 %
+fast, it would bring 480 MHz to 488, out of specification. Both are thousands of ppm
 off and wander by hundreds of ppm: a correction loop based on the packets alone
 cannot follow that.
 
@@ -140,7 +149,7 @@ gives a permanent oscillation of ±9.8 samples.
 
 **Sigma-delta.** The wanted period (Q16) is accumulated and its integer part is
 given to the timer: ±1 tick for each sample. The accumulated time error never
-exceeds one timer tick (5.2 ns).
+exceeds one timer tick (4.2 ns).
 
 ## Holes and resynchronization
 

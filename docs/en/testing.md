@@ -31,6 +31,9 @@ and puts the stream settings back. Results: [Web interface](web.md).
 
 ## Results on a board
 
+The tables of streams below were measured at 384 MHz, the execution times at both clocks.
+At 480 MHz, two streams give the same latency: see [Web interface](web.md).
+
 NUCLEO-H753ZI revision V, GStreamer sender on a PC, direct 100 Mbit/s link:
 
 | Stream | Latency | Jitter | Lost / late / concealed |
@@ -67,12 +70,16 @@ the same path in the board: the delay most likely comes from the sending PC.
 
 ### Execution times
 
-| Stage | Average | Maximum |
-|-------|---------|---------|
-| interrupt to task | 1.4 µs | 18.2 µs |
-| lwIP input | 4.8 µs | 13.3 µs |
-| RTP and jitter buffer | 3.5 µs | 6.4 µs |
-| audio tick (every 250 µs, for each channel) | 1.7 µs | 2.1 µs |
+| Stage | 384 MHz, average | 480 MHz, average | 480 MHz, maximum |
+|-------|------------------|------------------|------------------|
+| interrupt to task | 1.4 µs | 1.5 µs | 22.3 µs |
+| lwIP input | 4.9 µs | 4.1 µs | 12.4 µs |
+| RTP and jitter buffer | 3.7 µs | 3.1 µs | 5.4 µs |
+| audio tick (every 250 µs, for each channel) | 1.7 µs | 1.4 µs | 1.9 µs |
+| CPU load | 9.9 % | 8.5 % | - |
+
+Two streams, 250 µs packets, no web request. The gain is probably below the clock ratio (1.25)
+where the time goes to peripherals and D2 SRAM, which run at half the CPU clock or less.
 
 Also checked: DHCP, ping, multicast filtering, the codes sent to the DAC with the
 test tone (read through SWD), flashing and GDB.

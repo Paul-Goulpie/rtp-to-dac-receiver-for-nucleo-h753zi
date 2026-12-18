@@ -84,16 +84,27 @@ qui doit rester alignée à l'échantillon demande un seul flux à deux canaux, 
 
 ## Horloges
 
-HSI 64 MHz / 8 → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
+HSI 64 MHz / 8 → PLL1 → CPU 480 MHz, AHB 240 MHz, APB 120 MHz, timers 240 MHz.
 
-192 MHz / 48 kHz = **4000 exactement**, donc un pas de timer vaut 250 ppm. 384 MHz
-ne demande que le niveau de tension 1 et fonctionne donc sur toutes les révisions
-du composant (480 MHz exige la révision V).
+240 MHz / 48 kHz = **5000 exactement**, donc un pas de timer vaut 200 ppm. 480 MHz est le
+maximum du composant. Il exige le niveau de tension 0 (boost) et 4 cycles d'attente en
+flash.
+
+| Compilation | CPU | Timers | Pas par échantillon | Usage |
+|-------------|-----|--------|---------------------|-------|
+| `make` | 480 MHz | 240 MHz | 5000 | révisions X et V |
+| `make CPU_MHZ=384` | 384 MHz | 192 MHz | 4000 | révisions plus anciennes (Y), consommation réduite |
+| `make CLOCK=hse` | 384 MHz | 192 MHz | 4000 | horloge de la ST-LINK, voir plus bas |
+
+Sur une révision incapable d'atteindre 480 MHz, le firmware s'arrête au démarrage, LED
+rouge allumée. Le HSI de la carte d'essai est trop rapide de 0,3 % : le CPU tourne en
+réalité à 481,4 MHz.
 
 ### Aucune des deux sources n'est un quartz
 
 Le PLL utilise par défaut l'oscillateur interne (HSI). `make CLOCK=hse` sélectionne
-l'horloge de 8 MHz que la ST-LINK fournit sur la Nucleo. Les deux s'écartent de
+l'horloge de 8 MHz que la ST-LINK fournit sur la Nucleo, à 384 MHz seulement : trop
+rapide de 1,7 %, elle porterait les 480 MHz à 488, hors spécification. Les deux s'écartent de
 milliers de ppm et varient de centaines de ppm : une boucle de correction fondée sur
 les seuls paquets ne peut pas suivre.
 
@@ -145,7 +156,7 @@ d'écart, une simulation linéaire donne une oscillation permanente de
 
 **Sigma-delta.** La période voulue (Q16) est accumulée et sa partie entière est
 donnée au timer : ±1 pas à chaque échantillon. L'erreur de temps accumulée ne
-dépasse jamais un pas de timer (5,2 ns).
+dépasse jamais un pas de timer (4,2 ns).
 
 ## Trous et resynchronisation
 

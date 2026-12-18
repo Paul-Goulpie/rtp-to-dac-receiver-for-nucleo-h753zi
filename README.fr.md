@@ -13,6 +13,7 @@ d'horloge entre chaque émetteur et le récepteur est mesurée et compensée loc
   échantillon
 - Horloge de la carte mesurée par rapport au quartz 32 kHz : ni l'oscillateur
   interne ni l'horloge de la ST-LINK ne sont assez précis
+- CPU à 480 MHz (`make CPU_MHZ=384` pour les puces de révision Y)
 - Réception zéro copie, du tampon DMA Ethernet au ring audio
 - Shell de debug sur le port série de la ST-LINK (115200 bauds)
 - **Page web** avec état, oscilloscope et réglages
@@ -21,7 +22,7 @@ d'horloge entre chaque émetteur et le récepteur est mesurée et compensée loc
 
 > **État.** Testé sur une NUCLEO-H753ZI (révision V) avec un émetteur GStreamer en
 > liaison Ethernet directe : 1,00 ms sur les deux canaux, aucun paquet perdu, environ
-> 10 % de CPU avec deux flux. Les signaux analogiques n'ont pas été mesurés.
+> 9 % de CPU avec deux flux. Les signaux analogiques n'ont pas été mesurés.
 > Détails et résultats : [Tests](docs/fr/tests.md).
 
 ## Démarrage rapide

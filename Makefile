@@ -70,6 +70,16 @@ DEFS += -DCLOCK_SOURCE_HSI
 else ifneq ($(CLOCK),hse)
 $(error CLOCK must be hsi or hse)
 endif
+# CPU clock: 480, or 384 for silicon revision Y. The ST-LINK clock is about 1.7 %
+# fast: 480 MHz would really be 488, above the maximum.
+CPU_MHZ ?= $(if $(filter hse,$(CLOCK)),384,480)
+ifeq ($(filter 480 384,$(CPU_MHZ)),)
+$(error CPU_MHZ must be 480 or 384)
+endif
+ifeq ($(CLOCK)$(CPU_MHZ),hse480)
+$(error CLOCK=hse needs CPU_MHZ=384)
+endif
+DEFS += -DCPU_MHZ=$(CPU_MHZ)
 # Optional default streams of channels 1 and 2, e.g. make GROUP=239.69.1.10 GROUP2=239.69.1.11
 ifneq ($(GROUP),)
 DEFS += -DRTP_DEFAULT_GROUP='"$(GROUP)"'
@@ -191,9 +201,9 @@ monitor:
 
 TEST_SRC := tests/host/test_audio.c src/audio/jitter_buffer.c src/audio/rtp_parse.c
 
-$(BUILD)/test_audio: $(TEST_SRC) $(wildcard src/audio/*.h)
+$(BUILD)/test_audio_%: $(TEST_SRC) $(wildcard src/audio/*.h)
 	@mkdir -p $(@D)
-	$(HOSTCC) -O2 -g -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -Isrc/audio $(TEST_SRC) -lm -o $@
+	$(HOSTCC) -DCPU_MHZ=$* -O2 -g -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -Isrc/audio $(TEST_SRC) -lm -o $@
 
 $(BUILD)/test_scope: tests/host/test_scope.c src/shell/scope.c src/shell/scope.h
 	@mkdir -p $(@D)
@@ -203,19 +213,24 @@ $(BUILD)/test_http: tests/host/test_http.c src/web/http_parse.c src/web/http_par
 	@mkdir -p $(@D)
 	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/web $(filter %.c,$^) -o $@
 
-test: $(BUILD)/test_audio $(BUILD)/test_scope $(BUILD)/test_http
-	./$(BUILD)/test_audio
+test: $(BUILD)/test_audio_480 $(BUILD)/test_audio_384 $(BUILD)/test_scope $(BUILD)/test_http
+	./$(BUILD)/test_audio_480
+	./$(BUILD)/test_audio_384
 	./$(BUILD)/test_scope
 	./$(BUILD)/test_http
 
 # Whole firmware on an emulated board (https://renode.io)
 emu: $(ELF)
+ifneq ($(CPU_MHZ),480)
+	$(error the emulated timers run at 240 MHz: use CPU_MHZ=480)
+endif
 	python3 tests/renode/run.py --renode $(RENODE) --keep $(BUILD)/renode
 
 help:
 	@echo "make              build $(ELF)"
 	@echo "make GROUP=<ip> GROUP2=<ip>  build with default multicast groups (channels 1, 2)"
 	@echo "make CLOCK=hse    run from the ST-LINK clock instead of the internal oscillator"
+	@echo "make CPU_MHZ=384  run at 384 MHz instead of 480 (silicon revision Y)"
 	@echo "make WEB=0        build without the web interface"
 	@echo "make flash        program and run"
 	@echo "make erase        mass erase"

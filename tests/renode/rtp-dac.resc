@@ -12,6 +12,8 @@ emulation CreateSwitch "lan"
 connector Connect sysbus.ethernet lan
 connector Connect sysbus.sender lan
 connector Connect sysbus.sender2 lan
+# Silicon revision V: 480 MHz is refused on older ones
+sysbus Tag <0x5C001000 4> "DBGMCU_IDCODE" 0x20036450
 sysbus LoadELF $ORIGIN/../../build/rtp-dac.elf
 # Boot address option byte; Renode would otherwise pick the lowest segment (ITCM)
 sysbus.cpu VectorTableOffset 0x08000000

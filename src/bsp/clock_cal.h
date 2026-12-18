@@ -16,8 +16,8 @@
 
 #define CLOCK_CAL_CAPTURES  16u    /* per window: 3.9 ms */
 #define CLOCK_CAL_EDGES     8u     /* LSE periods per capture */
-#define CLOCK_CAL_TICKS     46875u /* nominal timer ticks per capture */
-#define CLOCK_CAL_NOMINAL   (CLOCK_CAL_CAPTURES * CLOCK_CAL_TICKS)
+/* Nominal timer ticks per window: 937500 at 480 MHz, 750000 at 384 MHz */
+#define CLOCK_CAL_NOMINAL   (TIM_APB1_HZ / (32768u / (CLOCK_CAL_CAPTURES * CLOCK_CAL_EDGES)))
 
 void clock_cal_init(void);
 

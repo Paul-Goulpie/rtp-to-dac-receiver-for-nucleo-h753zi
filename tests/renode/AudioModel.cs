@@ -22,7 +22,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             UpdateRequest = new GPIO();
             Trigger = new GPIO();
-            timer = new LimitTimer(machine.ClockSource, frequency, this, "sample", 4000,
+            timer = new LimitTimer(machine.ClockSource, frequency, this, "sample", frequency / 48000,
                 direction: Direction.Ascending, workMode: WorkMode.Periodic, eventEnabled: true);
             timer.LimitReached += OnUpdate;
         }

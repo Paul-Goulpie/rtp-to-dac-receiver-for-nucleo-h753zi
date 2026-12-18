@@ -4,8 +4,12 @@
 
 #define ERROR_MAX (CLOCK_CAL_NOMINAL / 25u) /* 4 %: beyond, the LSE is suspect */
 
-#if CLOCK_CAL_TICKS * (32768u / CLOCK_CAL_EDGES) != TIM_APB1_HZ
-#error "CLOCK_CAL_TICKS does not match the timer clock"
+#if TIM_APB1_HZ % (32768u / (CLOCK_CAL_CAPTURES * CLOCK_CAL_EDGES)) != 0
+#error "A window must be a whole number of timer ticks"
+#endif
+/* Captures are 16-bit: the longest interval must not wrap */
+#if (CLOCK_CAL_NOMINAL + CLOCK_CAL_NOMINAL / 25u) / CLOCK_CAL_CAPTURES > 65535
+#error "Too many timer ticks per capture"
 #endif
 
 static volatile uint32_t s_ticks;   /* last valid window */

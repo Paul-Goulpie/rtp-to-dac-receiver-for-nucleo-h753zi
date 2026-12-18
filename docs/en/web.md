@@ -49,21 +49,22 @@ what matters. It is kept short:
 
 The `httpd` of lwIP was not used because it prepares its responses with the lock held.
 
-Measured with `tests/board/web_test.py`, two streams, 30 s for each line. The test also
+Measured with `tests/board/web_test.py`, CPU at 480 MHz, two streams, 30 s for each line. The test also
 timestamps the packets as they leave the PC, to tell its own delays from the board ones:
 
 | Packets | Requests | CPU | Worst delay added after the PC | Longest lwIP input |
 |---------|----------|-----|-------------------------------|--------------------|
-| 250 µs | none | 10 % | 1 to 25 µs, once 120 µs | 19 µs |
-| 250 µs | one page open | 10.5 % | 6 µs | 56 µs |
-| 250 µs | 240 per second, 770 kB/s | 19 % | 22 µs | 63 µs |
-| 1 ms | none | 3 % | 4 to 49 µs | 15 µs |
-| 1 ms | one page open | 3.5 % | 11 µs | 54 µs |
-| 1 ms | 240 per second, 770 kB/s | 12 % | 12 µs | 59 µs |
+| 250 µs | none | 8.5 % | 4 to 23 µs | 13 µs |
+| 250 µs | one page open | 8.8 % | 5 µs, once 211 µs | 46 µs |
+| 250 µs | 240 per second, 780 kB/s | 15.5 % | 90 µs | 54 µs |
+| 1 ms | none | 2.6 % | 2 to 16 µs | 12 µs |
+| 1 ms | one page open | 2.9 % | 22 µs | 42 µs |
+| 1 ms | 240 per second, 770 kB/s | 9.5 % | 39 µs | 52 µs |
 
 The latency does not change, no packet was lost and the audio tick stays below 3 µs.
-The runs where the PC sent more than 900 µs late are excluded from the delay column,
-because the board does not measure packets that arrive too late.
+No sample was concealed with 250 µs packets. With 1 ms packets, 4 to 57 samples were, in
+every run, with and without requests: each time, the PC had sent packets later than the
+250 µs of margin. In other runs it was up to 2.9 ms late.
 
-Concealed samples did appear in several runs, with and without requests: each time, the
-PC had sent packets later than the margin allows (up to 2.9 ms).
+Beyond 6 simultaneous connections that are all busy, new ones are refused; a page open
+in a browser counts for one or two.
