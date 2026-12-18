@@ -1,0 +1,194 @@
+# RTP L16 receiver for NUCLEO-H753ZI
+#
+#   make                 build
+#   make flash           program the board and run
+#   make debug           flash, then open GDB (OpenOCD started in the background)
+#   make help            all targets
+
+TARGET    := rtp-dac
+BUILD     := build
+CROSS     ?= arm-none-eabi-
+OPENOCD   ?= openocd
+GDB       ?= $(shell command -v $(CROSS)gdb || command -v gdb-multiarch || echo $(CROSS)gdb)
+HOSTCC    ?= gcc
+PORT      ?= /dev/ttyACM0
+RENODE    ?= renode
+OPT       ?= -O2
+
+CC        := $(CROSS)gcc
+OBJCOPY   := $(CROSS)objcopy
+SIZE      := $(CROSS)size
+
+CUBE      := third_party/STM32CubeH7
+CMSIS_DEV := $(CUBE)/Drivers/CMSIS/Device/ST/STM32H7xx
+HAL       := $(CUBE)/Drivers/STM32H7xx_HAL_Driver
+RTOS      := third_party/FreeRTOS-Kernel
+LWIP      := third_party/lwip
+CLI       := third_party/embedded-cli/lib
+
+# --- Sources ---------------------------------------------------------------
+
+APP_SRC := $(wildcard src/*.c src/*/*.c)
+
+VENDOR_SRC := \
+	$(CMSIS_DEV)/Source/Templates/system_stm32h7xx.c \
+	$(RTOS)/tasks.c $(RTOS)/queue.c $(RTOS)/list.c \
+	$(RTOS)/portable/GCC/ARM_CM7/r0p1/port.c \
+	$(RTOS)/portable/MemMang/heap_4.c \
+	$(addprefix $(LWIP)/src/core/, def.c inet_chksum.c init.c ip.c mem.c memp.c \
+		netif.c pbuf.c sys.c timeouts.c udp.c) \
+	$(addprefix $(LWIP)/src/core/ipv4/, acd.c autoip.c dhcp.c etharp.c icmp.c igmp.c \
+		ip4.c ip4_addr.c) \
+	$(LWIP)/src/api/tcpip.c \
+	$(LWIP)/src/netif/ethernet.c \
+	$(LWIP)/contrib/ports/freertos/sys_arch.c \
+	$(CLI)/src/embedded_cli.c
+
+ASM_SRC := $(CMSIS_DEV)/Source/Templates/gcc/startup_stm32h753xx.s
+
+APP_OBJ    := $(APP_SRC:%.c=$(BUILD)/%.o)
+VENDOR_OBJ := $(VENDOR_SRC:%.c=$(BUILD)/%.o) $(ASM_SRC:%.s=$(BUILD)/%.o)
+OBJ        := $(APP_OBJ) $(VENDOR_OBJ)
+
+# --- Flags -----------------------------------------------------------------
+
+CPU := -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard
+
+DEFS := -DSTM32H753xx -DUSE_PWR_LDO_SUPPLY
+# Optional default stream, e.g. make GROUP=239.69.1.10
+ifneq ($(GROUP),)
+DEFS += -DRTP_DEFAULT_GROUP='"$(GROUP)"'
+endif
+
+INC := -Iconfig -Isrc $(addprefix -I, $(wildcard src/*/))
+SYSINC := $(addprefix -isystem , \
+	$(CUBE)/Drivers/CMSIS/Include $(CMSIS_DEV)/Include $(HAL)/Inc \
+	$(RTOS)/include $(RTOS)/portable/GCC/ARM_CM7/r0p1 \
+	$(LWIP)/src/include $(LWIP)/contrib/ports/freertos/include \
+	$(CLI)/include)
+
+COMMON  := $(CPU) $(DEFS) $(INC) $(SYSINC) $(OPT) -g3 -std=gnu11 \
+	-ffunction-sections -fdata-sections -fno-common -MMD -MP
+APP_CFLAGS    := $(COMMON) -Wall -Wextra -Wshadow -Wdouble-promotion -Wundef
+VENDOR_CFLAGS := $(COMMON) -w
+
+LDSCRIPT := ld/stm32h753zi.ld
+LDFLAGS  := $(CPU) -T$(LDSCRIPT) --specs=nano.specs -Wl,--gc-sections \
+	-Wl,-Map=$(BUILD)/$(TARGET).map -Wl,--undefined=uxTopUsedPriority \
+	-Wl,--print-memory-usage -Wl,--no-warn-rwx-segments
+LDLIBS   := -lm
+
+ELF := $(BUILD)/$(TARGET).elf
+
+# --- Build -----------------------------------------------------------------
+
+.PHONY: all flash erase reset openocd debug attach monitor test size clean submodules help emu
+
+all: $(ELF) $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).hex
+
+$(CMSIS_DEV)/Include/stm32h753xx.h $(RTOS)/tasks.c $(LWIP)/src/core/init.c:
+	@echo "Missing submodules, run: make submodules"; exit 1
+
+$(ELF): $(OBJ) $(LDSCRIPT)
+	$(CC) $(LDFLAGS) $(OBJ) $(LDLIBS) -o $@
+	@$(SIZE) $@
+
+$(BUILD)/%.bin: $(BUILD)/%.elf
+	@$(OBJCOPY) -O binary $< $@
+
+$(BUILD)/%.hex: $(BUILD)/%.elf
+	@$(OBJCOPY) -O ihex $< $@
+
+# Rebuild when flags change
+$(BUILD)/flags: FORCE
+	@mkdir -p $(@D)
+	@echo '$(subst ','\'',$(APP_CFLAGS) $(VENDOR_CFLAGS))' | cmp -s - $@ || \
+		echo '$(subst ','\'',$(APP_CFLAGS) $(VENDOR_CFLAGS))' > $@
+FORCE:
+
+$(APP_OBJ): $(BUILD)/%.o: %.c $(BUILD)/flags | $(CMSIS_DEV)/Include/stm32h753xx.h
+	@mkdir -p $(@D)
+	@echo "  CC  $<"
+	@$(CC) $(APP_CFLAGS) -c $< -o $@
+
+$(BUILD)/third_party/%.o: third_party/%.c $(BUILD)/flags
+	@mkdir -p $(@D)
+	@echo "  CC  $<"
+	@$(CC) $(VENDOR_CFLAGS) -c $< -o $@
+
+$(BUILD)/third_party/%.o: third_party/%.s $(BUILD)/flags
+	@mkdir -p $(@D)
+	@echo "  AS  $<"
+	@$(CC) $(CPU) -g3 -c $< -o $@
+
+size: $(ELF)
+	$(SIZE) -A -x $(ELF)
+
+clean:
+	rm -rf $(BUILD)
+
+# Only the two nested submodules that are really used are fetched
+submodules:
+	git submodule update --init --depth 1
+	git -C $(CUBE) submodule update --init --depth 1 \
+		Drivers/CMSIS/Device/ST/STM32H7xx Drivers/STM32H7xx_HAL_Driver
+
+# --- Board -----------------------------------------------------------------
+
+OCD := $(OPENOCD) -f openocd/nucleo_h753zi.cfg
+
+flash: $(ELF)
+	$(OCD) -c "program $(ELF) verify reset exit"
+
+erase:
+	$(OCD) -c "init; reset halt; stm32h7x mass_erase 0; stm32h7x mass_erase 1; shutdown"
+
+reset:
+	$(OCD) -c "init; reset run; shutdown"
+
+openocd:
+	$(OCD)
+
+# GDB starts OpenOCD itself through a pipe and stops it on exit
+debug: $(ELF)
+	OCD='$(OCD)' $(GDB) -q $(ELF) -x openocd/gdbinit -ex "flash-and-run"
+
+attach: $(ELF)
+	OCD='$(OCD)' $(GDB) -q $(ELF) -x openocd/gdbinit
+
+monitor:
+	@if command -v picocom >/dev/null; then picocom -b 115200 $(PORT); \
+	elif command -v minicom >/dev/null; then minicom -D $(PORT) -b 115200; \
+	else echo "install picocom or minicom"; exit 1; fi
+
+# --- Host tests ------------------------------------------------------------
+
+TEST_SRC := tests/host/test_audio.c src/audio/jitter_buffer.c src/audio/rtp_parse.c
+
+$(BUILD)/test_audio: $(TEST_SRC) $(wildcard src/audio/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/audio $(TEST_SRC) -lm -o $@
+
+test: $(BUILD)/test_audio
+	./$<
+
+# Whole firmware on an emulated board (https://renode.io)
+emu: $(ELF)
+	python3 tests/renode/run.py --renode $(RENODE) --keep $(BUILD)/renode
+
+help:
+	@echo "make              build $(ELF)"
+	@echo "make GROUP=<ip>   build with a default multicast group"
+	@echo "make flash        program and run"
+	@echo "make erase        mass erase"
+	@echo "make reset        reset the board"
+	@echo "make debug        flash, stop in main() under GDB"
+	@echo "make attach       attach GDB to the running firmware"
+	@echo "make openocd      OpenOCD server alone (GDB on port 3333)"
+	@echo "make monitor      debug shell, 115200 baud (PORT=$(PORT))"
+	@echo "make test         host simulation of the audio core"
+	@echo "make emu          end-to-end test in Renode (RENODE=<path>)"
+	@echo "make submodules   fetch the dependencies"
+	@echo "make clean"
+
+-include $(OBJ:.o=.d)

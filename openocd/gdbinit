@@ -1,0 +1,20 @@
+set confirm off
+set pagination off
+set print pretty on
+set mem inaccessible-by-default off
+
+# OpenOCD runs as a child process and exits with GDB. OCD is set by the Makefile.
+target extended-remote | $OCD -c "gdb_port pipe; log_output build/openocd.log"
+
+define flash-and-run
+  monitor reset halt
+  load
+  monitor reset halt
+  thbreak main
+  continue
+end
+document flash-and-run
+Program the flash, reset and stop in main().
+end
+
+# The audio keeps playing the DMA ring while the CPU is halted: expect a buzz.
