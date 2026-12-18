@@ -1,0 +1,7 @@
+/build/
+*.o
+*.d
+*.elf
+*.map
+.vscode/
+compile_commands.json

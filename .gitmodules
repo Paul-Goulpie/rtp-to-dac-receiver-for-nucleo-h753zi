@@ -1,0 +1,16 @@
+[submodule "third_party/STM32CubeH7"]
+	path = third_party/STM32CubeH7
+	url = https://github.com/STMicroelectronics/STM32CubeH7.git
+	shallow = true
+[submodule "third_party/FreeRTOS-Kernel"]
+	path = third_party/FreeRTOS-Kernel
+	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+	shallow = true
+[submodule "third_party/embedded-cli"]
+	path = third_party/embedded-cli
+	url = https://github.com/funbiscuit/embedded-cli.git
+	shallow = true
+[submodule "third_party/lwip"]
+	path = third_party/lwip
+	url = https://github.com/lwip-tcpip/lwip.git
+	shallow = true
