@@ -1,0 +1,101 @@
+# Récepteur RTP vers DAC pour NUCLEO-H753ZI
+
+*[English version](README.md)*
+
+Restitue un flux audio RTP (L16, 48 kHz, mono) sur le DAC 12 bits interne d'un
+STM32H753, avec 1 ms de latence et sans PTP : la dérive d'horloge entre émetteur
+et récepteur est mesurée et compensée localement.
+
+- Unicast ou **multicast** (IGMPv2), au choix à l'exécution
+- Horloge d'échantillonnage ajustée par un **sigma-delta sur la période du timer,
+  à chaque échantillon, par DMA** : ni rééchantillonnage, ni interruption par
+  échantillon
+- Réception zéro copie, du tampon DMA Ethernet au ring audio
+- Shell de debug sur le port série de la ST-LINK (115200 bauds)
+- FreeRTOS, lwIP, registres CMSIS. Ni projet CubeMX, ni HAL
+- Makefile simple, OpenOCD et GDB
+
+> **État.** Le cœur audio est testé sur PC, et le firmware complet sur une carte
+> émulée (Renode). Il n'a **pas encore tourné sur une vraie carte** : voir
+> [Tests](docs/fr/tests.md) pour ce que cela couvre et pour la liste de
+> vérifications au premier démarrage.
+
+## Démarrage rapide
+
+Prérequis : `arm-none-eabi-gcc`, `make`, `openocd`, GDB, et `picocom` ou
+`minicom`. Le sous-module STM32CubeH7 occupe environ 1,3 Go.
+
+```bash
+make submodules     # récupère les dépendances (seulement les imbriquées utiles)
+make                # build/rtp-dac.elf, .bin, .hex
+make flash          # programme et lance
+make monitor        # shell de debug, PORT=/dev/ttyACM0 par défaut
+make debug          # programme, puis s'arrête dans main() sous GDB
+```
+
+Câblage : câble Ethernet, câble USB sur le connecteur ST-LINK, et sortie audio
+sur **PA4** (CN7 broche 17, Arduino D24) avec la masse. Le signal est centré sur
+1,65 V : ajouter un condensateur série (10 µF) et une entrée d'amplificateur. Le
+DAC ne peut piloter ni casque ni haut-parleur.
+
+## Envoyer un flux
+
+L'adresse est obtenue par DHCP (169.254.x.x sans serveur) ; `status` l'affiche.
+Avec GStreamer, en paquets de 250 µs :
+
+```bash
+gst-launch-1.0 audiotestsrc is-live=true freq=440 samplesperbuffer=12 ! \
+  audio/x-raw,format=S16BE,rate=48000,channels=1 ! \
+  rtpL16pay pt=96 min-ptime=250000 max-ptime=250000 ! \
+  udpsink host=<adresse de la carte> port=5004
+```
+
+En multicast, taper `rtp multicast 239.1.2.3 5004` dans le shell et émettre vers :
+
+```bash
+  udpsink host=239.1.2.3 port=5004 auto-multicast=true ttl-mc=1
+```
+
+Pour démarrer directement en multicast : `make GROUP=239.1.2.3 flash`.
+
+## À propos de la milliseconde
+
+La latence est comptée de la capture d'un échantillon à sa sortie sur le DAC,
+hors transit réseau :
+
+    latence = durée du paquet + marge d'arrivée + registre du DAC (1 échantillon)
+
+| Paquets | Marge contre la gigue       | Latence |
+|---------|-----------------------------|---------|
+| 125 µs  | 854 µs                      | 1 ms    |
+| 250 µs  | 729 µs                      | 1 ms    |
+| 500 µs  | 479 µs                      | 1 ms    |
+| 1 ms    | 250 µs (minimum imposé)     | 1,27 ms |
+
+Avec des paquets de 1 ms, la milliseconde est impossible : le premier échantillon
+d'un paquet a déjà 1 ms quand il est émis. Utiliser des paquets de 250 µs. Si la
+gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
+`audio latency 2000`.
+
+## Documentation
+
+| | Français | English |
+|-|----------|---------|
+| Conception : chemin des données, DMA, récupération d'horloge, mémoire | [architecture](docs/fr/architecture.md) | [architecture](docs/en/architecture.md) |
+| Commandes du shell, comment les lire | [shell](docs/fr/shell.md) | [shell](docs/en/shell.md) |
+| Tests, premier démarrage, débogage | [tests](docs/fr/tests.md) | [testing](docs/en/testing.md) |
+
+## Organisation
+
+    src/audio    jitter buffer (C portable), pilote DAC/timer/DMA, analyse RTP
+    src/net      pilote Ethernet, liaison lwIP, session RTP
+    src/shell    console UART, commandes
+    src/bsp      horloges, MPU, journal d'événements, profilage, rapport de faute
+    config       configuration de FreeRTOS et lwIP
+    tests        simulation sur PC, test de bout en bout sous Renode
+    third_party  sous-modules git
+    rtp_dac.c    prototype STM32F4 d'origine, gardé pour référence, non compilé
+
+Dépendances (sous-modules) : STM32CubeH7 v1.13.1 (seulement les en-têtes du
+composant et le démarrage), FreeRTOS-Kernel V11.3.3, lwIP 2.2.1, embedded-cli
+v0.1.4.

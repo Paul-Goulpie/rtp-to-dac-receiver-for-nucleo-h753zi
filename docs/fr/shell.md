@@ -1,0 +1,71 @@
+# Shell de debug
+
+*[English version](../en/shell.md)*
+
+USART3 par le port USB de la ST-LINK, 115200 8N1 : `make monitor`. Tab complète,
+les flèches parcourent l'historique, `help <commande>` donne le détail.
+
+| Commande | Effet |
+|----------|-------|
+| `status` | réseau, flux, latence et horloge |
+| `stats` / `stats reset` | compteurs de chaque étape, d'Ethernet au DAC |
+| `watch [ms]` / `watch off` | une ligne par période, Ctrl-C arrête |
+| `log` / `log on` / `log off` | 64 derniers événements / affichage en direct |
+| `prof` | temps d'exécution de chaque étape |
+| `tasks` | charge CPU depuis l'appel précédent, piles libres |
+| `rtp unicast [port]` | écoute sur l'adresse de la carte |
+| `rtp multicast <groupe> [port]` | rejoint un groupe (IGMPv2) |
+| `rtp off` | arrête l'écoute |
+| `net dhcp` | adresse automatique |
+| `net static <ip> [masque] [passerelle]` | adresse fixe |
+| `audio latency <us> [marge min us]` | de 250 à 8000 µs |
+| `audio volume <0-100>` | 87 % par défaut, voir plus bas |
+| `audio tone <Hz>` / `audio tone off` | signal de test, sans réseau |
+| `reboot` | redémarre |
+
+Port par défaut : 5004. Les réglages sont perdus au redémarrage.
+
+Au-delà de 87 %, la sortie bufferisée du DAC s'approche à moins de 0,2 V de ses
+alimentations et distord les signaux à pleine échelle.
+
+## Suivre un échantillon : `stats`
+
+```
+1 ethernet  rx 3335, errors 0, starved 0, irq 3335 | tx 3, dropped 0
+2 udp       datagrams 3335, other destination 0, not rtp 0
+3 rtp       packets 3335, bad size 0, lost 0, reordered 0, late 0
+4 buffer    samples 40020, margin 37.3 [34.2..39.4], resyncs 0 (last: start)
+            |##########+.............| # audio  ~ concealed  . empty
+5 dac       concealed 0 samples in 0 gaps, tick overruns 0, clock 107.03 ppm
+```
+
+La première ligne qui n'avance plus indique où le flux est bloqué.
+
+| Symptôme | Cause probable |
+|----------|----------------|
+| `ethernet rx` ne bouge pas | câble, switch, groupe non transmis (IGMP snooping) |
+| `rx` augmente, pas `datagrams` | mauvais port ou mauvaise adresse |
+| `not rtp` ou `bad size` augmente | autre protocole, ou paquets de plus de 5 ms |
+| `lost` augmente | pertes dans le réseau |
+| `late` augmente, ou marge minimale proche de 0 | gigue supérieure à la marge : augmenter la latence |
+| `starved` augmente | `eth_rx` ne s'exécute pas assez souvent |
+
+`margin` est en échantillons (1 échantillon = 20,8 µs). La jauge montre les
+96 prochains échantillons à jouer, 4 par caractère.
+
+## Vue en direct : `watch`
+
+Une ligne par période : paquets par seconde, latence, marge avec ses extrêmes sur
+la période, gigue (RFC 3550), correction d'horloge (`*` une fois en mode suivi),
+puis les incréments des compteurs d'erreur et la jauge du buffer.
+
+Pour choisir la latence : laisser tourner `watch` quelques minutes, regarder la
+marge minimale, et réduire `audio latency` de la part qui ne sert jamais.
+
+## LED
+
+| LED | Signification |
+|-----|---------------|
+| verte LD1 | flux en lecture |
+| jaune LD2 | lien Ethernet actif |
+| rouge LD3 | échantillons masqués dans les 100 dernières ms. Fixe, sans activité : erreur fatale, décrite sur l'UART |

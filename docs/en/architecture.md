@@ -1,0 +1,137 @@
+# Architecture
+
+*[Version française](../fr/architecture.md)*
+
+## Data path
+
+```
+ wire ─> ETH MAC ─DMA─> RX buffer ─> eth_rx task ─────────────────> audio ring ─DMA─> DAC ─> PA4
+         filter,        (D2 SRAM)    lwIP, RTP callback,            (D2 SRAM)         ^
+         checksums                   jitter buffer                                    │ TRGO
+                                          │                                           │
+                                          └─ margin ─> PI ─> sigma-delta ─DMA─> TIM6 ARR
+```
+
+1. The MAC filters addresses and checks the checksums, its DMA stores the frame.
+2. The interrupt wakes `eth_rx`, the highest priority task.
+3. The task takes the lwIP core lock and runs the stack itself
+   (`LWIP_TCPIP_CORE_LOCKING_INPUT`): no mailbox, no second context switch. The
+   RTP callback reads the payload directly in the DMA buffer.
+4. Samples are written in the ring at the position given by the RTP timestamp.
+   Losses, duplicates and reordering need no special handling.
+5. The DAC DMA reads the ring continuously. The CPU never copies to the DAC.
+
+## DMA and interrupts
+
+| Stream | Request | Transfer | Interrupt |
+|--------|---------|----------|-----------|
+| DMA1 S0 | DAC1 ch1 | ring (1024 × 16 bits) → `DHR12L1` | errors only |
+| DMA1 S1 | TIM6 update | periods (24 × 16 bits) → `TIM6->ARR` | half/full: **250 µs tick** |
+| DMA2 S0 | USART3 RX | circular, 256 bytes | half/full + UART idle line |
+| DMA2 S1 | USART3 TX | 2 KB ring | end of transfer |
+| ETH DMA | - | 16 RX and 8 TX descriptors | received frame |
+
+Stream S1 does two jobs. It gives the timer a new period for every sample, and
+its half/full interrupts are the control tick, synchronous with the sample clock:
+the tick of the STM32F4 prototype (TIM7) is not needed any more.
+
+The ring holds 16-bit offset binary samples. The left-aligned DAC register keeps
+the 12 most significant bits, so no conversion is needed.
+
+| Priority | Interrupt |
+|----------|-----------|
+| 1 | audio tick, above the FreeRTOS limit: the kernel never delays it |
+| 5 | `configMAX_SYSCALL_INTERRUPT_PRIORITY` |
+| 6 | Ethernet |
+| 8 | UART and its DMA |
+
+| Task | Priority | Role |
+|------|----------|------|
+| `eth_rx` | 6 | reception, lwIP, jitter buffer |
+| `tcpip` | 5 | lwIP timers (DHCP, ARP, IGMP) |
+| `netmgr` | 2 | PHY polling every 100 ms, LEDs |
+| `shell` | 1 | debug shell |
+
+The only data shared between the tasks and the audio tick is the jitter buffer.
+Tasks mask the tick with `BASEPRI` for a few microseconds while they use it.
+
+## Clocks
+
+HSE 8 MHz → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
+
+192 MHz / 48 kHz = **4000 exactly**, so one timer step is 250 ppm. 384 MHz only
+needs voltage scale 1 and therefore works on all silicon revisions (480 MHz
+requires revision V).
+
+## Clock recovery
+
+The two crystals differ by up to about 100 ppm, i.e. 4.8 samples per second:
+without correction, the buffer empties or overflows within seconds.
+
+**Measurement.** For each packet in sequence, the *margin* is the time left
+between its arrival and the playback of its first sample. It is read from the DMA
+counter, plus the timer counter for the fraction of a sample. The prototype
+measured the buffer level at a fixed rate instead, and saw the sawtooth due to the
+packets.
+
+**Control.** Low-pass filter (τ = 0.25 s), then a PI controller with output in
+ppm, limited to ±300 ppm:
+
+| Mode | KP (ppm/sample) | KI (ppm/sample/s) | When |
+|------|------|------|------|
+| acquisition | 40 | 19.2 | 8 s after a (re)synchronization |
+| tracking | 10 | 1.2 | afterwards |
+
+Both are critically damped. The prototype gains (KP = 5, KI = 0.05 every 10 ms,
+τ = 1 s) are at the stability limit: with 100 ppm of offset, a linear simulation
+gives a permanent oscillation of ±9.8 samples.
+
+**Sigma-delta.** The wanted period (Q16) is accumulated and its integer part is
+given to the timer: ±1 tick for each sample. The accumulated time error never
+exceeds one timer tick (5.2 ns).
+
+## Holes and resynchronization
+
+Every 250 µs, the tick finalizes the samples about to be played:
+
+- missing sample: exponential decay to mid-scale (× 15/16 per sample);
+- first samples after a hole: 32-sample fade-in (0.7 ms) from the decaying value.
+
+A sample arriving after its replacement was computed is still used if it has not
+been played. The affected part is computed again from the received samples.
+
+The time base is moved ("resync") only when:
+
+| Reason | Condition |
+|--------|-----------|
+| `ssrc` | the sender restarted |
+| `ts-jump` | timestamp outside of the window |
+| `late` | all packets late for more than 10 ms |
+| `level` | filtered margin 64 samples away from the target, or below 2 samples |
+| `config` | latency or packet size changed |
+
+A resync keeps the integrator of the PI, unlike the prototype: it holds the
+frequency offset of the crystals, which has not changed.
+
+## Memory
+
+| Memory | Content |
+|--------|---------|
+| ITCM | audio tick code, no cache miss |
+| DTCM | variables, stacks, FreeRTOS heap, lwIP memory: no wait state |
+| D2 SRAM | everything a DMA touches; declared **not cacheable** in the MPU |
+| AXI SRAM | unused (512 KB) |
+
+Cache maintenance is never needed. DMA1, DMA2 and the Ethernet DMA cannot access
+DTCM: a buffer used by one of them must be declared with `DMA_SECTION`.
+
+Transmission is copied to D2 SRAM. It only concerns ARP, DHCP, IGMP and ping.
+
+## Limits
+
+- L16 mono 48 kHz only. The payload type is displayed, not checked.
+- Packets up to 240 samples (5 ms), latency up to 400 samples (8.3 ms).
+- 3 multicast addresses in the MAC filter, one of them used by IGMP.
+- No IP fragments (so no `ping` larger than 1472 bytes).
+- The configuration is not saved: defaults are in `src/app_config.h`.
+- Several receivers on the same stream are not phase-aligned: this needs PTP.
