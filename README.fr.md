@@ -15,6 +15,7 @@ d'horloge entre chaque émetteur et le récepteur est mesurée et compensée loc
   interne ni l'horloge de la ST-LINK ne sont assez précis
 - Réception zéro copie, du tampon DMA Ethernet au ring audio
 - Shell de debug sur le port série de la ST-LINK (115200 bauds)
+- **Page web** avec état, oscilloscope et réglages
 - FreeRTOS, lwIP, registres CMSIS. Ni projet CubeMX, ni HAL
 - Makefile simple, OpenOCD et GDB
 
@@ -77,6 +78,12 @@ Les deux canaux peuvent utiliser le même port, et même jouer le même flux.
 Pour démarrer directement en multicast : `make GROUP=239.1.2.3 GROUP2=239.1.2.4 flash`
 (ports 5004 et 5006).
 
+## Interface web
+
+Ouvrir `http://<adresse de la carte>/` pour suivre les deux canaux et changer leurs
+réglages. Il n'y a pas de mot de passe : à utiliser sur un réseau de confiance, sinon
+compiler sans elle (`make WEB=0`). Détails : [Interface web](docs/fr/web.md).
+
 ## À propos de la milliseconde
 
 La latence est comptée de la capture d'un échantillon à sa sortie sur le DAC,
@@ -102,6 +109,7 @@ gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
 |-|----------|---------|
 | Conception : chemin des données, DMA, récupération d'horloge, mémoire | [architecture](docs/fr/architecture.md) | [architecture](docs/en/architecture.md) |
 | Commandes du shell, comment les lire | [shell](docs/fr/shell.md) | [shell](docs/en/shell.md) |
+| Interface web, API HTTP, effet sur l'audio | [web](docs/fr/web.md) | [web](docs/en/web.md) |
 | Tests, premier démarrage, débogage | [tests](docs/fr/tests.md) | [testing](docs/en/testing.md) |
 
 ## Organisation
@@ -109,9 +117,10 @@ gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
     src/audio    jitter buffer (C portable), pilote DAC/timer/DMA, analyse RTP
     src/net      pilote Ethernet, liaison lwIP, session RTP
     src/shell    console UART, commandes
+    src/web      serveur web, API et page
     src/bsp      horloges, MPU, journal d'événements, profilage, rapport de faute
     config       configuration de FreeRTOS et lwIP
-    tests        simulation sur PC, test de bout en bout sous Renode
+    tests        simulation sur PC, test de bout en bout sous Renode, test web sur carte
     third_party  sous-modules git
     rtp_dac.c    prototype STM32F4 d'origine, gardé pour référence, non compilé
 

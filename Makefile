@@ -30,6 +30,13 @@ CLI       := third_party/embedded-cli/lib
 # --- Sources ---------------------------------------------------------------
 
 APP_SRC := $(wildcard src/*.c src/*/*.c)
+# Web interface: WEB=0 builds without it, and without TCP
+WEB ?= 1
+ifeq ($(WEB),0)
+APP_SRC := $(filter-out src/web/%,$(APP_SRC))
+else ifneq ($(WEB),1)
+$(error WEB must be 0 or 1)
+endif
 
 VENDOR_SRC := \
 	$(CMSIS_DEV)/Source/Templates/system_stm32h7xx.c \
@@ -37,7 +44,7 @@ VENDOR_SRC := \
 	$(RTOS)/portable/GCC/ARM_CM7/r0p1/port.c \
 	$(RTOS)/portable/MemMang/heap_4.c \
 	$(addprefix $(LWIP)/src/core/, def.c inet_chksum.c init.c ip.c mem.c memp.c \
-		netif.c pbuf.c sys.c timeouts.c udp.c) \
+		netif.c pbuf.c sys.c tcp.c tcp_in.c tcp_out.c timeouts.c udp.c) \
 	$(addprefix $(LWIP)/src/core/ipv4/, acd.c autoip.c dhcp.c etharp.c icmp.c igmp.c \
 		ip4.c ip4_addr.c) \
 	$(LWIP)/src/api/tcpip.c \
@@ -55,7 +62,7 @@ OBJ        := $(APP_OBJ) $(VENDOR_OBJ)
 
 CPU := -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard
 
-DEFS := -DSTM32H753xx -DUSE_PWR_LDO_SUPPLY
+DEFS := -DSTM32H753xx -DUSE_PWR_LDO_SUPPLY -DWEB_ENABLED=$(WEB)
 # PLL source: hsi (internal oscillator) or hse (ST-LINK clock)
 CLOCK ?= hsi
 ifeq ($(CLOCK),hsi)
@@ -132,6 +139,14 @@ $(BUILD)/third_party/%.o: third_party/%.s $(BUILD)/flags
 	@echo "  AS  $<"
 	@$(CC) $(CPU) -g3 -c $< -o $@
 
+# The page is stored compressed and sent as is
+$(BUILD)/index.html.gz: src/web/index.html
+	@mkdir -p $(@D)
+	gzip -9nc $< > $@
+
+$(BUILD)/src/web/web_page.o: $(BUILD)/index.html.gz
+$(BUILD)/src/web/web_page.o: APP_CFLAGS += -DWEB_PAGE_FILE='"$(BUILD)/index.html.gz"'
+
 size: $(ELF)
 	$(SIZE) -A -x $(ELF)
 
@@ -184,9 +199,14 @@ $(BUILD)/test_scope: tests/host/test_scope.c src/shell/scope.c src/shell/scope.h
 	@mkdir -p $(@D)
 	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/shell $(filter %.c,$^) -lm -o $@
 
-test: $(BUILD)/test_audio $(BUILD)/test_scope
+$(BUILD)/test_http: tests/host/test_http.c src/web/http_parse.c src/web/http_parse.h
+	@mkdir -p $(@D)
+	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/web $(filter %.c,$^) -o $@
+
+test: $(BUILD)/test_audio $(BUILD)/test_scope $(BUILD)/test_http
 	./$(BUILD)/test_audio
 	./$(BUILD)/test_scope
+	./$(BUILD)/test_http
 
 # Whole firmware on an emulated board (https://renode.io)
 emu: $(ELF)
@@ -196,6 +216,7 @@ help:
 	@echo "make              build $(ELF)"
 	@echo "make GROUP=<ip> GROUP2=<ip>  build with default multicast groups (channels 1, 2)"
 	@echo "make CLOCK=hse    run from the ST-LINK clock instead of the internal oscillator"
+	@echo "make WEB=0        build without the web interface"
 	@echo "make flash        program and run"
 	@echo "make erase        mass erase"
 	@echo "make reset        reset the board"
@@ -203,7 +224,7 @@ help:
 	@echo "make attach       attach GDB to the running firmware"
 	@echo "make openocd      OpenOCD server alone (GDB on port 3333)"
 	@echo "make monitor      debug shell, 115200 baud (PORT=$(PORT))"
-	@echo "make test         host tests of the audio core and of the scope"
+	@echo "make test         host tests: audio core, scope, HTTP parser"
 	@echo "make emu          end-to-end test in Renode (RENODE=<path>)"
 	@echo "make submodules   fetch the dependencies"
 	@echo "make clean"

@@ -30,6 +30,12 @@
 #endif
 #define RTP_DEFAULT_PORT(ch) (5004u + 2u * (ch)) /* ch: 0, 1 */
 
+/* --- Web interface (make WEB=0 removes it) --- */
+#ifndef WEB_ENABLED
+#define WEB_ENABLED         1
+#endif
+#define WEB_PORT            80u
+
 /* --- Debug console --- */
 #define CONSOLE_BAUD        115200u
 
@@ -44,5 +50,6 @@
 #define TASK_PRIO_TCPIP     5u
 #define TASK_PRIO_NETMGR    2u
 #define TASK_PRIO_SHELL     1u
+#define TASK_PRIO_WEB       1u
 
 #endif

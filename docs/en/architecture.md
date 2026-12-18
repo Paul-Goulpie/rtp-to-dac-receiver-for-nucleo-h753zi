@@ -54,9 +54,10 @@ the 12 most significant bits, so no conversion is needed.
 | Task | Priority | Role |
 |------|----------|------|
 | `eth_rx` | 6 | reception, lwIP, jitter buffer |
-| `tcpip` | 5 | lwIP timers (DHCP, ARP, IGMP) |
+| `tcpip` | 5 | lwIP timers (DHCP, ARP, IGMP, TCP) |
 | `netmgr` | 2 | PHY polling every 100 ms, LEDs |
 | `shell` | 1 | debug shell |
+| `web` | 1 | [web interface](web.md): requests and responses |
 
 The only data shared between the tasks and the audio ticks are the jitter buffers.
 Tasks mask both ticks with `BASEPRI` for a few microseconds while they use them.
@@ -171,12 +172,12 @@ frequency offset of the crystals, which has not changed.
 | ITCM | audio tick code, no cache miss |
 | DTCM | variables, stacks, FreeRTOS heap, lwIP memory: no wait state |
 | D2 SRAM | everything a DMA touches; declared **not cacheable** in the MPU |
-| AXI SRAM | unused (512 KB) |
+| AXI SRAM | web server buffers (86 KB of 512), cached: never for a DMA |
 
 Cache maintenance is never needed. DMA1, DMA2 and the Ethernet DMA cannot access
 DTCM: a buffer used by one of them must be declared with `DMA_SECTION`.
 
-Transmission is copied to D2 SRAM. It only concerns ARP, DHCP, IGMP and ping.
+Transmission is copied to D2 SRAM. It only concerns ARP, DHCP, IGMP, ping and the web interface.
 
 ## Limits
 

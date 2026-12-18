@@ -14,6 +14,7 @@ clock drift between each sender and the receiver is measured and compensated loc
   oscillator nor the ST-LINK clock is accurate enough
 - Zero-copy reception, from the Ethernet DMA buffer to the audio ring
 - Debug shell on the ST-LINK serial port (115200 baud)
+- **Web page** with state, oscilloscope and settings
 - FreeRTOS, lwIP, CMSIS registers. No CubeMX project, no HAL
 - Plain Makefile, OpenOCD and GDB
 
@@ -76,6 +77,12 @@ channels may use the same port, or even play the same stream.
 To start in multicast at boot: `make GROUP=239.1.2.3 GROUP2=239.1.2.4 flash` (ports
 5004 and 5006).
 
+## Web interface
+
+Open `http://<board address>/` to follow both channels and change their settings. There is
+no password: use it on a trusted network, or build without it (`make WEB=0`).
+Details: [Web interface](docs/en/web.md).
+
 ## About the 1 ms
 
 Latency is counted from the capture of a sample to its output on the DAC,
@@ -100,6 +107,7 @@ jitters more than the margin, raise the latency: `audio latency 2000`.
 |-|---------|----------|
 | Design: data path, DMA, clock recovery, memory | [architecture](docs/en/architecture.md) | [architecture](docs/fr/architecture.md) |
 | Shell commands, how to read them | [shell](docs/en/shell.md) | [shell](docs/fr/shell.md) |
+| Web interface, HTTP API, effect on the audio | [web](docs/en/web.md) | [web](docs/fr/web.md) |
 | Tests, first power-up, debugging | [testing](docs/en/testing.md) | [tests](docs/fr/tests.md) |
 
 ## Layout
@@ -107,9 +115,10 @@ jitters more than the margin, raise the latency: `audio latency 2000`.
     src/audio    jitter buffer (portable C), DAC/timer/DMA driver, RTP parser
     src/net      Ethernet driver, lwIP glue, RTP session
     src/shell    UART console, commands
+    src/web      web server, API and page
     src/bsp      clocks, MPU, event log, profiling, fault report
     config       FreeRTOS and lwIP configuration
-    tests        host simulation, Renode end-to-end test
+    tests        host simulation, Renode end-to-end test, web test on a board
     third_party  git submodules
     rtp_dac.c    original STM32F4 prototype, kept for reference, not built
 

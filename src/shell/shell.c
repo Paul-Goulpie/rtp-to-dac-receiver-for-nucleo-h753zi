@@ -16,6 +16,7 @@
 #include "clock_cal.h"
 #include "console.h"
 #include "evlog.h"
+#include "fmt.h"
 #include "net.h"
 #include "prof.h"
 #include "rtp_session.h"
@@ -49,36 +50,7 @@ static void __attribute__((format(printf, 1, 2))) out(const char *fmt, ...)
     }
 }
 
-typedef struct { char s[16]; } fix_t;
-
-/* Fixed-point text, so that printf does not need float support */
-static fix_t fix(float v, unsigned decimals)
-{
-    fix_t f;
-    uint32_t scale = 1;
-    for (unsigned i = 0; i < decimals; i++) {
-        scale *= 10u;
-    }
-    bool neg = v < 0.0f;
-    uint32_t u = (uint32_t)((neg ? -v : v) * (float)scale + 0.5f);
-    snprintf(f.s, sizeof(f.s), "%s%lu.%0*lu", neg ? "-" : "", (unsigned long)(u / scale),
-             (int)decimals, (unsigned long)(u % scale));
-    return f;
-}
-
-#define SAMPLES_TO_US(s) ((float)(s) * (1e6f / (float)AUDIO_FS_HZ))
-#define SAMPLES_TO_MS(s) ((float)(s) * (1e3f / (float)AUDIO_FS_HZ))
 #define U(x) ((unsigned long)(x))
-
-typedef struct { char s[16]; } ipstr_t;
-
-static ipstr_t ip_str(uint32_t ip)
-{
-    ipstr_t t;
-    snprintf(t.s, sizeof(t.s), "%u.%u.%u.%u", (unsigned)(ip & 0xFFu), (unsigned)((ip >> 8) & 0xFFu),
-             (unsigned)((ip >> 16) & 0xFFu), (unsigned)(ip >> 24));
-    return t;
-}
 
 /* ------------------------------------------------------------- arguments */
 
@@ -332,7 +304,7 @@ static void cmd_prof(EmbeddedCli *cli, char *args, void *ctx)
 {
     (void)cli; (void)args; (void)ctx;
     static const char *const names[PROF_COUNT] = {
-        "eth irq -> task", "lwIP input", "rtp + buffer", "audio tick",
+        "eth irq -> task", "lwIP input", "rtp + buffer", "audio tick", "web send",
     };
     const float us = 1e6f / (float)CPU_HZ;
     out("stage             last us    avg us    max us       count\r\n");
@@ -660,8 +632,7 @@ static void cmd_audio(EmbeddedCli *cli, char *args, void *ctx)
             out("invalid margin\r\n");
             return;
         }
-        audio_set_latency(ch, (v * (AUDIO_FS_HZ / 1000u) + 500u) / 1000u,
-                          (m * (AUDIO_FS_HZ / 1000u) + 500u) / 1000u);
+        audio_set_latency(ch, US_TO_SAMPLES(v), US_TO_SAMPLES(m));
     } else if (strcmp(a, "volume") == 0 && parse_u32(value, 100u, &v)) {
         audio_set_volume(ch, v);
     } else if (strcmp(a, "tone") == 0 && strcmp(value, "off") == 0) {

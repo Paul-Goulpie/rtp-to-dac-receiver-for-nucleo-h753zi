@@ -8,6 +8,7 @@
 #include "evlog.h"
 #include "net.h"
 #include "shell.h"
+#include "web_server.h"
 
 /* Read by the OpenOCD FreeRTOS support (removed from recent kernels) */
 __attribute__((used)) const int uxTopUsedPriority = configMAX_PRIORITIES - 1;
@@ -22,6 +23,9 @@ int main(void)
     audio_init(); /* silence is already playing from here */
     net_init();
     shell_init();
+#if WEB_ENABLED
+    web_init();
+#endif
 
     vTaskStartScheduler();
     return 0; /* not reached */

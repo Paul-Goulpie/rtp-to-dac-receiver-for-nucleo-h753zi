@@ -9,6 +9,9 @@ reordering, network stalls and sender restarts. It checks latency from capture t
 output, the estimated ppm, concealment and the absence of clicks. Takes about one
 second.
 
+It also checks the `scope` drawing and the HTTP parser, the latter with 200,000
+damaged requests.
+
 ## Emulated board: `make emu RENODE=<path>`
 
 Runs the real `.elf` in [Renode](https://renode.io) (tested with 1.17.1). Two
@@ -19,6 +22,12 @@ about two minutes.
 Renode has no DAC, and its DMA has neither circular mode nor half-transfer
 interrupt: `tests/renode/AudioModel.cs` provides these models. Clocks, caches and real
 timing are not covered: the values printed by `prof` there are meaningless.
+
+## Web interface: `tests/board/web_test.py <address> --iface <PC interface>`
+
+Runs on a real board: settings, refused values, broken or abandoned requests, too many
+connections, then the effect of the requests on two streams. Takes about three minutes
+and puts the stream settings back. Results: [Web interface](web.md).
 
 ## Results on a board
 

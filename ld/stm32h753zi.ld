@@ -5,7 +5,7 @@
  *   ITCM   audio interrupt path, deterministic
  *   DTCM   all CPU-only data, stacks and FreeRTOS heap: zero wait state
  *   D2     everything touched by a DMA, not cacheable (MPU region 1)
- *   AXI    free
+ *   AXI    large CPU-only buffers (web server), cacheable
  */
 ENTRY(Reset_Handler)
 
@@ -117,6 +117,14 @@ SECTIONS
         . = ALIGN(32);
         _edma = .;
     } > D2
+
+    /* Not cleared at startup */
+    .axi (NOLOAD) :
+    {
+        . = ALIGN(32);
+        *(.axi .axi.*)
+        . = ALIGN(32);
+    } > AXI
 
     /DISCARD/ :
     {

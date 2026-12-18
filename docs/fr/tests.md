@@ -9,6 +9,9 @@ désordre, blocages du réseau et redémarrages de l'émetteur. Vérifie la late
 la capture à la sortie, le ppm estimé, le masquage et l'absence de clics. Dure
 environ une seconde.
 
+Vérifie aussi le tracé de `scope` et l'analyse des requêtes HTTP, cette dernière avec
+200 000 requêtes abîmées.
+
 ## Carte émulée : `make emu RENODE=<chemin>`
 
 Exécute le vrai `.elf` dans [Renode](https://renode.io) (testé avec la 1.17.1). Deux
@@ -20,6 +23,12 @@ Renode n'a pas de DAC, et son DMA n'a ni mode circulaire ni interruption de
 mi-transfert : `tests/renode/AudioModel.cs` fournit ces modèles. Les horloges, les
 caches et les temps réels ne sont pas couverts : les valeurs de `prof` n'y ont aucun
 sens.
+
+## Interface web : `tests/board/web_test.py <adresse> --iface <interface du PC>`
+
+S'exécute sur une vraie carte : réglages, valeurs refusées, requêtes cassées ou
+abandonnées, connexions trop nombreuses, puis effet des requêtes sur deux flux. Dure
+environ trois minutes et remet les réglages des flux. Résultats : [Interface web](web.md).
 
 ## Résultats sur carte
 

@@ -56,9 +56,10 @@ aligné à gauche garde les 12 bits de poids fort : aucune conversion à faire.
 | Tâche | Priorité | Rôle |
 |-------|----------|------|
 | `eth_rx` | 6 | réception, lwIP, jitter buffer |
-| `tcpip` | 5 | temporisations lwIP (DHCP, ARP, IGMP) |
+| `tcpip` | 5 | temporisations lwIP (DHCP, ARP, IGMP, TCP) |
 | `netmgr` | 2 | lecture du PHY toutes les 100 ms, LED |
 | `shell` | 1 | shell de debug |
+| `web` | 1 | [interface web](web.md) : requêtes et réponses |
 
 Les seules données partagées entre les tâches et les ticks audio sont les jitter
 buffers. Les tâches masquent les deux ticks avec `BASEPRI` pendant quelques
@@ -179,13 +180,14 @@ l'écart de fréquence des quartz, qui n'a pas changé.
 | ITCM | code du tick audio, sans défaut de cache |
 | DTCM | variables, piles, tas FreeRTOS, mémoire lwIP : aucun état d'attente |
 | SRAM D2 | tout ce que touche un DMA ; déclarée **non cachée** dans la MPU |
-| SRAM AXI | inutilisée (512 Ko) |
+| SRAM AXI | tampons du serveur web (86 Ko sur 512), cachée : jamais pour un DMA |
 
 Aucune maintenance de cache n'est nécessaire. DMA1, DMA2 et le DMA Ethernet
 n'accèdent pas à la DTCM : un tampon utilisé par l'un d'eux doit être déclaré avec
 `DMA_SECTION`.
 
-L'émission est copiée en SRAM D2. Elle ne concerne qu'ARP, DHCP, IGMP et ping.
+L'émission est copiée en SRAM D2. Elle ne concerne qu'ARP, DHCP, IGMP, ping
+et l'interface web.
 
 ## Limites
 
