@@ -13,6 +13,7 @@
 #include "app_config.h"
 #include "audio_out.h"
 #include "board.h"
+#include "clock_cal.h"
 #include "console.h"
 #include "evlog.h"
 #include "net.h"
@@ -120,6 +121,9 @@ static void format_event(const ev_t *e, char *buf, size_t size)
     switch ((ev_id_t)e->id) {
     case EV_BOOT:
         snprintf(buf, size, "boot, CPU %lu MHz", U(CPU_HZ / 1000000u));
+        break;
+    case EV_CLOCK_CAL:
+        snprintf(buf, size, "board clock measured, error %ld ppm", (long)(int32_t)e->a);
         break;
     case EV_ETH_INIT:
         snprintf(buf, size, e->a == 0u ? "ethernet ready" : "ethernet init FAILED (step %lu)", U(e->a));
@@ -238,7 +242,8 @@ static void print_audio(const jb_snapshot_t *s)
             out("note     : packets are too long for this latency, see 'help audio'\r\n");
         }
     }
-    out("clock    : %s ppm\r\n", fix(s->ppm, 2).s);
+    out("clock    : %s ppm (sender), ", fix(s->ppm, 2).s);
+    out("board error %s ppm compensated\r\n", fix(clock_cal_ppm(), 1).s);
     out("volume   : %lu %%\r\n", U(audio_get_volume()));
 }
 
@@ -347,7 +352,8 @@ static void watch_print(void)
     audio_get(&s, true);
     audio_ring_map(map, MAP_CHARS, 4);
     uint32_t now = micros();
-    uint32_t pps = (uint32_t)((uint64_t)(s.stats.packets - last_packets) * 1000000u / (now - last_us));
+    float    us  = (float)(now - last_us) * (1.0f - clock_cal_ppm() * 1e-6f);
+    uint32_t pps = (uint32_t)((float)(s.stats.packets - last_packets) * 1e6f / us + 0.5f);
     last_packets = s.stats.packets;
     last_us = now;
 

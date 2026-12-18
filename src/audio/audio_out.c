@@ -2,6 +2,7 @@
 
 #include "app_config.h"
 #include "board.h"
+#include "clock_cal.h"
 #include "evlog.h"
 #include "prof.h"
 #include "stm32h7xx_ll_dmamux.h"
@@ -126,6 +127,11 @@ ITCM_CODE void DMA1_Stream1_IRQHandler(void)
     }
     if (jb_tick(&s_jb, read_position())) {
         ev_log(EV_STREAM_TIMEOUT, 0, 0);
+    }
+    uint32_t ticks;
+    if (clock_cal_fetch(&ticks)) {
+        jb_set_period(&s_jb, (uint32_t)(((uint64_t)(AUDIO_PERIOD_NOM << 16) * ticks) /
+                                        CLOCK_CAL_NOMINAL));
     }
     if (flags & DMA_LISR_HTIF1) {
         fill_pattern(&s_pattern[0]);

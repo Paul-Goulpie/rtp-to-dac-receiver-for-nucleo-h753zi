@@ -15,6 +15,7 @@
 #include "app_config.h"
 #include "audio_out.h"
 #include "board.h"
+#include "clock_cal.h"
 #include "evlog.h"
 #include "prof.h"
 #include "rtp_session.h"
@@ -196,9 +197,9 @@ static void on_netif_status(struct netif *netif)
     }
 }
 
-/* --- Supervision: link state and LEDs --- */
+/* --- Supervision: link state, clock calibration, LEDs --- */
 
-static void net_up(void)
+static bool net_up(void)
 {
     /* Locally administered address derived from the chip unique ID */
     const uint32_t *uid = (const uint32_t *)UID_BASE;
@@ -223,11 +224,11 @@ static void net_up(void)
     }
     UNLOCK_TCPIP_CORE();
 
-    if (err != 0) {
-        vTaskSuspend(NULL); /* the shell and the DAC still work */
+    if (err == 0) {
+        rx_refill();
+        eth_start();
     }
-    rx_refill();
-    eth_start();
+    return err == 0; /* otherwise the shell and the DAC still work */
 }
 
 static void link_update(void)
@@ -252,15 +253,28 @@ static void link_update(void)
     led_set(LED_YELLOW, now.up);
 }
 
+static void clock_update(void)
+{
+    static bool logged;
+    /* The correction itself is applied by the audio tick */
+    if (clock_cal_poll() && !logged && clock_cal_windows() > 64u) {
+        logged = true;
+        ev_log(EV_CLOCK_CAL, (uint32_t)(int32_t)clock_cal_ppm(), 0);
+    }
+}
+
 static void netmgr_task(void *arg)
 {
     (void)arg;
     uint32_t concealed = 0;
 
-    net_up();
+    bool eth_ok = net_up();
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
-        link_update();
+        clock_update();
+        if (eth_ok) {
+            link_update();
+        }
 
         jb_snapshot_t s;
         audio_get(&s, false);

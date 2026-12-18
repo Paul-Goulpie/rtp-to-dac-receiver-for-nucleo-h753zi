@@ -35,6 +35,7 @@
 /* --- Interrupt priorities (0 = highest). FreeRTOS API allowed from 5. --- */
 #define IRQ_PRIO_AUDIO      1u
 #define IRQ_PRIO_ETH        6u
+#define IRQ_PRIO_CLOCK_CAL  7u
 #define IRQ_PRIO_CONSOLE    8u
 
 /* --- Task priorities (configMAX_PRIORITIES = 8) --- */

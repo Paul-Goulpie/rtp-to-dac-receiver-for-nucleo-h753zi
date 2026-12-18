@@ -5,3 +5,4 @@
 *.map
 .vscode/
 compile_commands.json
+/backup/

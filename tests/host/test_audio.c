@@ -41,6 +41,7 @@ typedef struct {
     double   seconds;
     uint32_t latency;
     uint32_t margin;
+    double   clock_err;   /* board timer error in ppm, calibrated within 20 ppm */
 } scenario_t;
 
 typedef struct {
@@ -88,6 +89,8 @@ static result_t run(const scenario_t *s)
     srand(1);
     jb_init(&jb, ring, (uint32_t)FS, NOM, TICK);
     jb_set_latency(&jb, s->latency, s->margin);
+    const double tim_hz = TIM_HZ * (1.0 + s->clock_err * 1e-6);
+    jb_set_period(&jb, (uint32_t)(NOM * 65536.0 * (1.0 + (s->clock_err ? s->clock_err + 20.0 : 0.0) * 1e-6)));
 
     result_t r = { .lat_min = 1e9, .lat_max = -1e9 };
     const uint32_t ts0 = 0xFFFFF000u; /* crosses the 32-bit wrap */
@@ -103,7 +106,7 @@ static result_t run(const scenario_t *s)
     bool mid = false;
 
     while (t < s->seconds) {
-        double period = pattern[rd % (2 * TICK)] / TIM_HZ;
+        double period = pattern[rd % (2 * TICK)] / tim_hz;
 
         /* packets produced up to the end of this sample period */
         while (sent_until <= t + period) {
@@ -260,6 +263,8 @@ int main(void)
         { "125us +100ppm",   6,  100,  50, 0, 0, 0, 0, 0, 40, 48, 12 },
         { "1ms +100ppm",    48,  100,  50, 0, 0, 0, 0, 0, 40, 48, 12 },
         { "1ms -100ppm",    48, -100,  50, 0, 0, 0, 0, 0, 40, 48, 12 },
+        { "250us board +1.6%",12, 50,  50, 0, 0, 0, 0, 0, 40, 48, 12, 16000 },
+        { "250us board -1.6%",12, 50,  50, 0, 0, 0, 0, 0, 40, 48, 12, -16000 },
     };
     for (size_t i = 0; i < sizeof(clean) / sizeof(clean[0]); i++) {
         const scenario_t *s = &clean[i];
@@ -268,7 +273,7 @@ int main(void)
         CHECK(r.snap.stats.concealed == 0, "concealed samples");
         CHECK(r.snap.stats.resyncs == 0, "unexpected resync");
         CHECK(r.snap.tracking, "not tracking");
-        CHECK(fabs(r.snap.ppm - s->ppm) < 10.0, "ppm estimate");
+        CHECK(fabs(r.snap.ppm - s->ppm - (s->clock_err ? 20.0 : 0.0)) < 10.0, "ppm estimate");
         /* the control loop holds the mean arrival margin, jitter included */
         CHECK(r.lat_max < want + s->jitter_us * 1e-3 + 0.06, "latency too high");
         CHECK(r.lat_min > want - 0.06, "latency too low");

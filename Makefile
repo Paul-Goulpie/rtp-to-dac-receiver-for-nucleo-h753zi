@@ -9,7 +9,8 @@ TARGET    := rtp-dac
 BUILD     := build
 CROSS     ?= arm-none-eabi-
 OPENOCD   ?= openocd
-GDB       ?= $(shell command -v $(CROSS)gdb || command -v gdb-multiarch || echo $(CROSS)gdb)
+# First GDB that really starts (some vendor builds lack a shared library)
+GDB       ?= $(shell for g in $(CROSS)gdb gdb-multiarch; do $$g --version >/dev/null 2>&1 && echo $$g && break; done)
 HOSTCC    ?= gcc
 PORT      ?= /dev/ttyACM0
 RENODE    ?= renode
@@ -167,7 +168,7 @@ TEST_SRC := tests/host/test_audio.c src/audio/jitter_buffer.c src/audio/rtp_pars
 
 $(BUILD)/test_audio: $(TEST_SRC) $(wildcard src/audio/*.h)
 	@mkdir -p $(@D)
-	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/audio $(TEST_SRC) -lm -o $@
+	$(HOSTCC) -O2 -g -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -Isrc/audio $(TEST_SRC) -lm -o $@
 
 test: $(BUILD)/test_audio
 	./$<

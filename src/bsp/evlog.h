@@ -9,6 +9,7 @@
 
 typedef enum {
     EV_BOOT,
+    EV_CLOCK_CAL,      /* a: board clock error, ppm */
     EV_ETH_INIT,       /* a: 0 ok, else error */
     EV_LINK_UP,        /* a: Mbit/s, b: full duplex */
     EV_LINK_DOWN,

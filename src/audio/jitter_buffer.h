@@ -55,6 +55,7 @@ typedef struct {
     /* --- configuration --- */
     uint32_t fs_hz;
     uint32_t period_nom;  /* timer ticks per sample */
+    uint32_t period_base; /* same, Q16, corrected by the clock calibration */
     uint32_t tick;        /* samples between two jb_tick() calls */
     uint32_t latency;     /* target packetization + buffering, samples */
     uint32_t margin_min;  /* lowest acceptable arrival margin, samples */
@@ -97,7 +98,8 @@ typedef struct {
     float    integ;     /* ppm */
     float    ppm;       /* > 0: play faster */
     uint32_t locked_for;         /* samples since the last resync */
-    volatile uint32_t period_q16; /* wanted sample period, ticks Q16 */
+    int32_t  corr_q32;           /* ppm as a fraction, Q32 */
+    uint32_t period_q16;         /* wanted sample period, ticks Q16 */
     uint32_t sd_acc;             /* sigma-delta remainder, Q16 */
 
     /* --- test tone --- */
@@ -152,6 +154,11 @@ static inline uint32_t jb_next_period(jb_t *jb)
     return acc >> 16;
 }
 
+/*
+ * Sample period for 0 ppm in timer ticks Q16, from a measurement of the timer
+ * clock. Integer only, safe in an interrupt.
+ */
+void jb_set_period(jb_t *jb, uint32_t period_q16);
 void jb_set_latency(jb_t *jb, uint32_t latency, uint32_t margin_min);
 void jb_set_tone(jb_t *jb, uint32_t freq_hz); /* 0: off */
 void jb_snapshot(jb_t *jb, jb_snapshot_t *out, bool reset_extrema);

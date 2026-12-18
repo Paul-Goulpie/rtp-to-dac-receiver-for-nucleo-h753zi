@@ -53,11 +53,17 @@ static inline void ring_put(jb_t *jb, uint32_t pos, int32_t v)
     jb->ring[pos & JB_MASK] = (uint16_t)(v + (int32_t)JB_SILENCE);
 }
 
+JB_HOT static void update_period(jb_t *jb)
+{
+    int64_t delta = ((int64_t)jb->period_base * jb->corr_q32) >> 32;
+    jb->period_q16 = (uint32_t)((int64_t)jb->period_base - delta);
+}
+
 static void set_ppm(jb_t *jb, float ppm)
 {
     jb->ppm = ppm;
-    jb->period_q16 = (uint32_t)((float)jb->period_nom * 65536.0f) -
-                     (uint32_t)(int32_t)((float)jb->period_nom * 0.065536f * ppm);
+    jb->corr_q32 = (int32_t)(ppm * 4294.967296f);
+    update_period(jb);
 }
 
 static void update_target(jb_t *jb)
@@ -213,6 +219,7 @@ void jb_init(jb_t *jb, uint16_t *ring, uint32_t fs_hz, uint32_t period_nom,
     jb->ring       = ring;
     jb->fs_hz      = fs_hz;
     jb->period_nom = period_nom;
+    jb->period_base = period_nom << 16;
     jb->tick       = tick_samples;
     jb->latency    = fs_hz / 1000u;
     jb->margin_min = tick_samples;
@@ -348,6 +355,12 @@ JB_HOT bool jb_tick(jb_t *jb, uint32_t rd)
         timed_out  = true;
     }
     return timed_out;
+}
+
+JB_HOT void jb_set_period(jb_t *jb, uint32_t period_q16)
+{
+    jb->period_base = period_q16;
+    update_period(jb);
 }
 
 void jb_set_latency(jb_t *jb, uint32_t latency, uint32_t margin_min)
