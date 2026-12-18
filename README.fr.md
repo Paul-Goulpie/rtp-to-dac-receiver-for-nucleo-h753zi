@@ -123,7 +123,6 @@ gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
     config       configuration de FreeRTOS et lwIP
     tests        simulation sur PC, test de bout en bout sous Renode, test web sur carte
     third_party  sous-modules git
-    rtp_dac.c    prototype STM32F4 d'origine, gardé pour référence, non compilé
 
 Dépendances (sous-modules) : STM32CubeH7 v1.13.1 (seulement les en-têtes du
 composant et le démarrage), FreeRTOS-Kernel V11.3.3, lwIP 2.2.1, embedded-cli

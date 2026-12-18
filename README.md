@@ -121,7 +121,6 @@ jitters more than the margin, raise the latency: `audio latency 2000`.
     config       FreeRTOS and lwIP configuration
     tests        host simulation, Renode end-to-end test, web test on a board
     third_party  git submodules
-    rtp_dac.c    original STM32F4 prototype, kept for reference, not built
 
 Dependencies (submodules): STM32CubeH7 v1.13.1 (device headers and startup
 only), FreeRTOS-Kernel V11.3.3, lwIP 2.2.1, embedded-cli v0.1.4.
