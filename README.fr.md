@@ -92,7 +92,7 @@ compiler sans elle (`make WEB=0`). Détails : [Interface web](docs/fr/web.md).
 `ptp on` dans le shell, ou la page web, fait suivre un maître PTP à la carte. Un flux dont
 les timestamps suivent la même heure est alors joué à « timestamp + latence », à l'identique
 sur tous les récepteurs. Les autres flux gardent leur horloge retrouvée. `make PTP=0`
-compile sans lui. Détails : [Synchronisation PTP](docs/fr/ptp.md).
+compile sans lui. Pour émettre un tel flux avec GStreamer : `tools/gst_ptp.py`. Détails : [Synchronisation PTP](docs/fr/ptp.md).
 
 ## À propos de la milliseconde
 
@@ -133,6 +133,7 @@ gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
     src/bsp      horloges, MPU, journal d'événements, profilage, rapport de faute
     config       configuration de FreeRTOS et lwIP
     tests        simulation sur PC, test de bout en bout sous Renode, tests web et PTP sur carte
+    tools        émetteur GStreamer avec timestamps PTP
     third_party  sous-modules git
 
 Dépendances (sous-modules) : STM32CubeH7 v1.13.1 (seulement les en-têtes du

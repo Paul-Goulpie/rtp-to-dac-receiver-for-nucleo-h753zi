@@ -52,9 +52,34 @@ A channel that does not meet them plays on its recovered clock. The reason is sh
 `ptp` and on the web page: timestamps unrelated to the PTP time, or latency too short and by how
 much. The check goes on while the stream plays.
 
-`rtpL16pay` in GStreamer starts its timestamps at a random value: with the commands of the README,
-the recovered clock is used. `tests/board/ptp_test.py` contains a small sender with suitable
-timestamps.
+## Sending with GStreamer
+
+`rtpL16pay` starts its timestamps at a random value: with the commands of the README, the
+recovered clock is used. `gst-launch-1.0` cannot do better, because the timestamp offset depends
+on the start time. `tools/gst_ptp.py` computes it and sends a test tone (it needs
+the GStreamer Python bindings, `python3-gi` and `gir1.2-gstreamer-1.0` on Debian and Ubuntu).
+
+1. A PTP master, for example on the PC with `linuxptp`: `sudo ptp4l -i <PC interface> -S -m`
+2. On the board: `rtp multicast 239.1.2.3 5004`, then `ptp on`
+3. The sender:
+
+```bash
+# the master runs on this PC
+tools/gst_ptp.py 239.1.2.3 --iface <PC interface> --clock realtime
+# the master is elsewhere, domain 0
+tools/gst_ptp.py 239.1.2.3 --iface <PC interface> --clock 0
+```
+
+`ptp` must then show `on the ptp time`. For packets of 1 ms, add `--packet 48` and set
+`audio latency 2000` or more on the board.
+
+In your own pipeline, do the same three things: choose the clock and the base time, derive
+`timestamp-offset` from it, and set `processing-deadline=0` on `udpsink`. By default this sink
+delays a live stream by 20 ms, and the board then finds the packets too late.
+
+Tested on the board with the first command, and the master of `tests/board/ptp_test.py`: 250 µs packets
+at 1 ms of latency and 1 ms packets at 3 ms, nothing lost or concealed in 12 s. Not tested: `ptp4l`,
+a master on another machine, other sources than the test tone.
 
 ## How it works
 

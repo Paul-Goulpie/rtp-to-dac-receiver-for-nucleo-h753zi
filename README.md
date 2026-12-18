@@ -90,6 +90,7 @@ Details: [Web interface](docs/en/web.md).
 `ptp on` in the shell, or the web page, makes the board follow a PTP master. A stream whose
 timestamps follow the same time then plays at timestamp + latency, the same on all the receivers.
 Other streams keep their recovered clock. `make PTP=0` builds without it.
+To send such a stream with GStreamer: `tools/gst_ptp.py`.
 Details: [PTP synchronization](docs/en/ptp.md).
 
 ## About the 1 ms
@@ -130,6 +131,7 @@ jitters more than the margin, raise the latency: `audio latency 2000`.
     src/bsp      clocks, MPU, event log, profiling, fault report
     config       FreeRTOS and lwIP configuration
     tests        host simulation, Renode end-to-end test, web and PTP tests on a board
+    tools        GStreamer sender with PTP timestamps
     third_party  git submodules
 
 Dependencies (submodules): STM32CubeH7 v1.13.1 (device headers and startup

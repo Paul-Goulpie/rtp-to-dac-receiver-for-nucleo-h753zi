@@ -55,9 +55,38 @@ Un canal qui ne les remplit pas joue sur son horloge retrouvée. La raison est d
 `ptp` et sur la page web : timestamps sans rapport avec l'heure PTP, ou latence trop
 courte et de combien. La vérification continue pendant la lecture.
 
-Dans GStreamer, `rtpL16pay` fait partir ses timestamps d'une valeur aléatoire : avec les
-commandes du README, c'est l'horloge retrouvée qui sert. `tests/board/ptp_test.py` contient
-un petit émetteur dont les timestamps conviennent.
+## Émettre avec GStreamer
+
+`rtpL16pay` fait partir ses timestamps d'une valeur aléatoire : avec les commandes du
+README, c'est l'horloge retrouvée qui sert. `gst-launch-1.0` ne peut pas faire mieux, car le
+décalage des timestamps dépend de l'heure de départ. `tools/gst_ptp.py` le calcule et émet une
+tonalité de test (il lui faut GStreamer pour Python : `python3-gi` et
+`gir1.2-gstreamer-1.0` sous Debian et Ubuntu).
+
+1. Un maître PTP, par exemple sur le PC avec `linuxptp` :
+   `sudo ptp4l -i <interface du PC> -S -m`
+2. Sur la carte : `rtp multicast 239.1.2.3 5004`, puis `ptp on`
+3. L'émetteur :
+
+```bash
+# le maître tourne sur ce PC
+tools/gst_ptp.py 239.1.2.3 --iface <interface du PC> --clock realtime
+# le maître est ailleurs, domaine 0
+tools/gst_ptp.py 239.1.2.3 --iface <interface du PC> --clock 0
+```
+
+`ptp` doit alors afficher `on the ptp time`. Pour des paquets de 1 ms, ajouter
+`--packet 48` et régler `audio latency 2000` ou plus sur la carte.
+
+Dans un autre pipeline, il faut les trois mêmes choses : choisir l'horloge et l'heure de
+départ, en déduire `timestamp-offset`, et mettre `processing-deadline=0` sur `udpsink`. Par
+défaut, celui-ci retarde un flux en direct de 20 ms, et la carte juge alors les paquets trop
+en retard.
+
+Testé sur la carte avec la première commande et le maître de `tests/board/ptp_test.py` :
+paquets de 250 µs à 1 ms de latence et paquets de 1 ms à 3 ms, rien de perdu ni de masqué en
+12 s. Non testés : `ptp4l`, un maître sur une autre machine, d'autres sources que la
+tonalité de test.
 
 ## Fonctionnement
 
