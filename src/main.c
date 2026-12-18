@@ -1,0 +1,26 @@
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include "audio_out.h"
+#include "board.h"
+#include "console.h"
+#include "evlog.h"
+#include "net.h"
+#include "shell.h"
+
+/* Read by the OpenOCD FreeRTOS support (removed from recent kernels) */
+__attribute__((used)) const int uxTopUsedPriority = configMAX_PRIORITIES - 1;
+
+int main(void)
+{
+    board_init();
+    console_init();
+    ev_log(EV_BOOT, 0, 0);
+
+    audio_init(); /* silence is already playing from here */
+    net_init();
+    shell_init();
+
+    vTaskStartScheduler();
+    return 0; /* not reached */
+}
