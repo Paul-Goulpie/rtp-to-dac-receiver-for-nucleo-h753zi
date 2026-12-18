@@ -3,7 +3,7 @@
 #include "app_config.h"
 
 /*
- * HSE 8 MHz (ST-LINK MCO) -> PLL1 x96 /2 -> 384 MHz CPU, 192 MHz AXI/AHB,
+ * HSE 8 MHz (ST-LINK MCO), or HSI 64 MHz / 8 (make CLOCK=hsi) -> PLL1 x96 /2 -> 384 MHz CPU, 192 MHz AXI/AHB,
  * 96 MHz APB. The APB1 timers run at 192 MHz, an exact multiple of 48 kHz.
  *
  * 384 MHz only needs voltage scale 1, so it is valid on every silicon
@@ -15,11 +15,15 @@ static void clock_init(void)
     MODIFY_REG(PWR->D3CR, PWR_D3CR_VOS, PWR_D3CR_VOS_0 | PWR_D3CR_VOS_1);
     while ((PWR->D3CR & PWR_D3CR_VOSRDY) == 0u) { }
 
+#ifdef CLOCK_SOURCE_HSI
+    /* Already running: it is the reset clock */
+    RCC->PLLCKSELR = (8u << RCC_PLLCKSELR_DIVM1_Pos) | RCC_PLLCKSELR_PLLSRC_HSI;
+#else
     RCC->CR |= RCC_CR_HSEBYP;
     RCC->CR |= RCC_CR_HSEON;
     while ((RCC->CR & RCC_CR_HSERDY) == 0u) { }
-
     RCC->PLLCKSELR = (1u << RCC_PLLCKSELR_DIVM1_Pos) | RCC_PLLCKSELR_PLLSRC_HSE;
+#endif
     /* 8-16 MHz input range, wide VCO (768 MHz), P output only */
     RCC->PLLCFGR = RCC_PLLCFGR_PLL1RGE_3 | RCC_PLLCFGR_DIVP1EN;
     RCC->PLL1DIVR = ((96u - 1u) << RCC_PLL1DIVR_N1_Pos) |

@@ -56,6 +56,13 @@ OBJ        := $(APP_OBJ) $(VENDOR_OBJ)
 CPU := -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard
 
 DEFS := -DSTM32H753xx -DUSE_PWR_LDO_SUPPLY
+# PLL source: hse (ST-LINK clock) or hsi (internal oscillator)
+CLOCK ?= hse
+ifeq ($(CLOCK),hsi)
+DEFS += -DCLOCK_SOURCE_HSI
+else ifneq ($(CLOCK),hse)
+$(error CLOCK must be hse or hsi)
+endif
 # Optional default stream, e.g. make GROUP=239.69.1.10
 ifneq ($(GROUP),)
 DEFS += -DRTP_DEFAULT_GROUP='"$(GROUP)"'
@@ -180,6 +187,7 @@ emu: $(ELF)
 help:
 	@echo "make              build $(ELF)"
 	@echo "make GROUP=<ip>   build with a default multicast group"
+	@echo "make CLOCK=hsi    run from the internal oscillator instead of the ST-LINK clock"
 	@echo "make flash        program and run"
 	@echo "make erase        mass erase"
 	@echo "make reset        reset the board"

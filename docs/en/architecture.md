@@ -76,8 +76,19 @@ length into the period for 0 ppm. Windows follow each other without gap, so the
 errors do not accumulate: what remains is the wander during the delay of the
 measurement, a few microseconds.
 
+`make CLOCK=hsi` uses the internal 64 MHz oscillator instead. Measured over 29 s on
+the test board, at room temperature, against the LSE:
+
+| Source | Mean error | Range | Allan deviation, 4 ms / 125 ms / 1 s |
+|--------|-----------|-------|--------------------------------------|
+| HSE (ST-LINK) | +16685 ppm | 15645 to 17923 | 128 / 136 / 141 ppm |
+| HSI | +2555 ppm | 2019 to 2997 | 60 / 57 / 58 ppm |
+
+The HSI is about twice as stable, but still needs the LSE. Once corrected, both give
+the same audio result (three 30 s runs each).
+
 The loop below then only sees crystal against crystal. Everything else runs on the
-raw clock: `log` timestamps and FreeRTOS delays are 1.6 % off. Without LSE, the
+raw clock: `log` timestamps and FreeRTOS delays are 1.6 % off (0.26 % with HSI). Without LSE, the
 nominal period is used and the loop cannot lock on this board.
 
 ## Clock recovery

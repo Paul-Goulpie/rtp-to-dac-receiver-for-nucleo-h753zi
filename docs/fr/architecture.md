@@ -79,9 +79,20 @@ mesurée en période pour 0 ppm. Les fenêtres se suivent sans trou, donc les er
 ne s'accumulent pas : il reste la variation pendant le retard de la mesure, soit
 quelques microsecondes.
 
+`make CLOCK=hsi` utilise à la place l'oscillateur interne à 64 MHz. Mesures sur 29 s,
+sur la carte d'essai, à température ambiante, par rapport au LSE :
+
+| Source | Erreur moyenne | Plage | Écart d'Allan, 4 ms / 125 ms / 1 s |
+|--------|----------------|-------|------------------------------------|
+| HSE (ST-LINK) | +16685 ppm | 15645 à 17923 | 128 / 136 / 141 ppm |
+| HSI | +2555 ppm | 2019 à 2997 | 60 / 57 / 58 ppm |
+
+Le HSI est environ deux fois plus stable, mais a toujours besoin du LSE. Une fois
+corrigés, les deux donnent le même résultat audio (trois essais de 30 s chacun).
+
 La boucle ci-dessous ne voit plus que l'écart entre deux quartz. Tout le reste
 utilise l'horloge brute : les dates de `log` et les délais FreeRTOS sont faux de
-1,6 %. Sans LSE, la période nominale est utilisée et la boucle ne peut pas
+1,6 % (0,26 % avec le HSI). Sans LSE, la période nominale est utilisée et la boucle ne peut pas
 s'accrocher sur cette carte.
 
 ## Récupération d'horloge
