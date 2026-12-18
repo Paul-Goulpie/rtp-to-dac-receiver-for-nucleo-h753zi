@@ -36,6 +36,7 @@ def scenario(out):
           f'sysbus.dac Record "{out}/clean.raw"', 'emulation RunFor "0.5"',
           "sysbus.dac StopRecording"]
     s += cmd("stats") + cmd("status") + cmd("prof") + cmd("tasks")
+    s += cmd("scope once", "0.4")
     # 1 packet lost out of 100
     s += ["sysbus.sender Stop", 'emulation RunFor "0.15"']
     s += cmd("stats reset")
@@ -91,6 +92,9 @@ def analyse(out, console):
     # value.
     results.append(check(lat and abs(float(lat.group(1)) - 1.0) < 0.08,
                          f"latency {lat.group(1) if lat else '?'} ms during clock acquisition"))
+    scope = re.search(r"([\d.]+) Hz, peak ([\d.]+) %", uart)
+    results.append(check(scope and abs(float(scope.group(1)) - 1000) < 2 and abs(float(scope.group(2)) - 100 * want) < 1,
+                         f"scope measures {scope.group(0) if scope else 'nothing'}"))
     results.append(check("too long" not in uart, "no packet length warning"))
     results.append(check("PANIC" not in uart and "FAULT" not in uart, "no panic, no fault"))
     return all(results)

@@ -28,6 +28,12 @@ void audio_set_tone(uint32_t freq_hz); /* 0: off */
 void audio_get(jb_snapshot_t *out, bool reset_extrema);
 void audio_reset_stats(void);
 
+/*
+ * Record the next n samples sent to the DAC, for the debug shell. Blocks the
+ * calling task for their duration. Returns false if it was too slow.
+ */
+bool audio_capture(int16_t *out, uint8_t *concealed, uint32_t n);
+
 /* DMA position in the ring and cell kinds around it, for the debug shell */
 uint32_t audio_read_position(void);
 void audio_ring_map(char *out, uint32_t len, uint32_t samples_per_char);

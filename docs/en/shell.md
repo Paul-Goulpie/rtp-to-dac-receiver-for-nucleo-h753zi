@@ -10,6 +10,7 @@ arrows browse the history, `help <command>` gives details.
 | `status` | network, stream, latency and clock |
 | `stats` / `stats reset` | counters of each stage, from Ethernet to the DAC |
 | `watch [ms]` / `watch off` | one line per period, Ctrl-C stops |
+| `scope` / `scope once` | oscilloscope view, live / one picture |
 | `log` / `log on` / `log off` | last 64 events / live display |
 | `prof` | execution time of each stage |
 | `tasks` | CPU load since the previous call, free stacks |
@@ -61,6 +62,50 @@ increments of the error counters and the buffer gauge.
 
 To choose the latency: run `watch` for a few minutes, look at the lowest margin,
 and reduce `audio latency` by the part that is never used.
+
+## Oscilloscope: `scope`
+
+Draws the samples as sent to the DAC: after volume and concealment, test tone
+included. Capture from the board, 440 Hz stream with 3 % of the packets dropped:
+
+```
+440.0 Hz, peak 69.6 %, rms 47.5 % of full scale, after volume (87 %)
++100 % .         .         .         .         .         .         .
+
+       .   ⣀⡤⣄   .         .      ⣠⡤⣄.         .         ⣠⢤⣀       .
+          ⣴⠋ ⢸⡆                 ⢀⡼⠃ ⠈⢳⡀                ⢀⡞⠁ ⠙⣦
+       . ⣰⠃   ⢻⡀ .         .    ⣼⠁   ⠈⢷⡀       .      ⢀⡟ .  ⠘⣧     .
+        ⢰⡏     ⢳⡀              ⣸⠃     ⠘⣧              ⡼⠁     ⠹⡆             ⢀
+       ⢀⡾       ⠻⣆         .  ⢠⡏     . ⠘⡆      .     ⢸⠃  .    ⢹⡀   .        ⣾
+       ⣸⠃        ⠘⢧           ⡾         ⢻⡀          ⢠⡏        ⠈⣧           ⢰⠇
+   0 % ⠏---------+⠘⣧-------+-⢰⠃------+--⠈⣇-----+----⣼⠁---+-----⢸⡆--+-------⡟-
+                   ⠘⡆       ⢠⡟           ⢹⡄        ⢰⠇           ⢻⡀        ⣼⠁
+       .         .  ⢻⡀     .⣼⠁       .    ⢳    .  ⢀⡟     .      ⠈⣧ .     ⢰⠇
+                    ⠈⣧     ⢰⠇             ⠘⣇      ⣼⠁             ⠹⡆     ⢀⡞
+       .         .   ⠹⡆   ⢠⡏         .     ⠸⣆  . ⣰⠃      .        ⢻⡄    ⡼⠁
+                      ⢻⡀ ⣠⠟                 ⠹⣆  ⣰⠋                 ⢻⣄ ⢀⡾⠁
+       .         .    ⠈⠙⠚⠁ .         .       ⠈⠓⠚⠁        .         .⠙⠓⠋
+
+-100 % .         .         .         .         .         .         .
+conceal      ~~~
+1.00 ms/div (auto) | +/- zoom, a auto, space hold, q quit
+```
+
+The picture starts on a rising edge, so a periodic signal stands still. `~` marks
+the concealed samples. The vertical scale and the time base are automatic.
+
+| Key | Effect |
+|-----|--------|
+| `+` / `-` | zoom, from 0.05 to 5 ms per division |
+| `a` | automatic time base |
+| space | freeze / resume |
+| `q` or Ctrl-C | quit |
+
+- Each picture comes from an 85 ms capture, about 5 pictures per second.
+- A frequency is only given for a periodic signal. Gaps may hide it.
+- The window needs 80 columns, 21 lines and a UTF-8 terminal. Otherwise use
+  `scope ascii`, drawn with `*`.
+- Live events are displayed on exit.
 
 ## LEDs
 

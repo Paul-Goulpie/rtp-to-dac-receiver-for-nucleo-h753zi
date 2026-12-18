@@ -177,8 +177,13 @@ $(BUILD)/test_audio: $(TEST_SRC) $(wildcard src/audio/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) -O2 -g -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -Isrc/audio $(TEST_SRC) -lm -o $@
 
-test: $(BUILD)/test_audio
-	./$<
+$(BUILD)/test_scope: tests/host/test_scope.c src/shell/scope.c src/shell/scope.h
+	@mkdir -p $(@D)
+	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/shell $(filter %.c,$^) -lm -o $@
+
+test: $(BUILD)/test_audio $(BUILD)/test_scope
+	./$(BUILD)/test_audio
+	./$(BUILD)/test_scope
 
 # Whole firmware on an emulated board (https://renode.io)
 emu: $(ELF)
@@ -195,7 +200,7 @@ help:
 	@echo "make attach       attach GDB to the running firmware"
 	@echo "make openocd      OpenOCD server alone (GDB on port 3333)"
 	@echo "make monitor      debug shell, 115200 baud (PORT=$(PORT))"
-	@echo "make test         host simulation of the audio core"
+	@echo "make test         host tests of the audio core and of the scope"
 	@echo "make emu          end-to-end test in Renode (RENODE=<path>)"
 	@echo "make submodules   fetch the dependencies"
 	@echo "make clean"

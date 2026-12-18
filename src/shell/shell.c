@@ -19,6 +19,7 @@
 #include "net.h"
 #include "prof.h"
 #include "rtp_session.h"
+#include "scope.h"
 
 #define CLI_BUFFER_SIZE 2048u
 #define MAX_TASKS       8u
@@ -389,6 +390,125 @@ static void cmd_watch(EmbeddedCli *cli, char *args, void *ctx)
     }
 }
 
+/* ----------------------------------------------------------------- scope */
+
+#define SCOPE_SAMPLES 4096u /* 85 ms */
+#define SCOPE_AUTO    (-1)
+
+static const uint16_t s_tdiv_us[] = { 50, 100, 200, 500, 1000, 2000, 5000 };
+#define TDIV_COUNT ((int)(sizeof(s_tdiv_us) / sizeof(s_tdiv_us[0])))
+
+static float tdiv_span(int tdiv) /* samples in the window */
+{
+    return (float)(s_tdiv_us[tdiv] * SCOPE_DIVS) * ((float)AUDIO_FS_HZ / 1e6f);
+}
+
+/* Returns the time base in use */
+static int scope_frame(int tdiv, bool ascii)
+{
+    static int16_t samples[SCOPE_SAMPLES];
+    static uint8_t concealed[SCOPE_SAMPLES];
+    static char    row[SCOPE_ROW_SIZE];
+    static const uint8_t scales[] = { 1, 2, 5, 10, 20, 50, 100 }; /* % of full scale */
+
+    if (!audio_capture(samples, concealed, SCOPE_SAMPLES)) {
+        out("capture overrun\x1b[K\r\n");
+        return tdiv;
+    }
+    scope_info_t s;
+    scope_analyse(samples, SCOPE_SAMPLES, &s);
+
+    if (tdiv == SCOPE_AUTO) { /* at least two periods, 1 ms/div without a frequency */
+        tdiv = 4;
+        if (s.period > 0.0f) {
+            for (tdiv = 0; tdiv < TDIV_COUNT - 1 && tdiv_span(tdiv) < 2.0f * s.period; tdiv++) { }
+        }
+    }
+    float start = s.triggered ? s.trigger : 0.0f;
+    if (start + tdiv_span(tdiv) > (float)SCOPE_SAMPLES) {
+        start = 0.0f;
+    }
+    int32_t  peak  = s.max > -s.min ? s.max : -s.min;
+    uint32_t scale = 0;
+    while (scale < sizeof(scales) - 1u && (float)peak > (float)scales[scale] * 327.68f) {
+        scale++;
+    }
+    scope_draw(samples, concealed, SCOPE_SAMPLES, start, tdiv_span(tdiv), (float)scales[scale] * 327.68f);
+
+    if (s.period > 0.0f) {
+        out("%s Hz", fix((float)AUDIO_FS_HZ / s.period, 1).s);
+    } else {
+        out(s.triggered ? "not periodic" : "no signal");
+    }
+    out(", peak %s %%, ", fix((float)peak / 327.68f, 1).s);
+    out("rms %s %% of full scale, after volume (%lu %%)\x1b[K\r\n", fix(s.rms / 327.68f, 1).s,
+        U(audio_get_volume()));
+    for (uint32_t r = 0; r < SCOPE_ROWS; r++) {
+        if (r == 0u || r == SCOPE_ROWS - 1u) {
+            out("%c%3u %% ", r == 0u ? '+' : '-', scales[scale]);
+        } else {
+            out(r == SCOPE_ROWS / 2u ? "   0 %% " : "       ");
+        }
+        console_write(row, scope_row(row, r, ascii));
+        out("\x1b[K\r\n");
+    }
+    size_t marks = scope_marks(row);
+    if (marks != 0u) {
+        out("conceal");
+        console_write(row, marks);
+    }
+    out("\x1b[K\r\n%s ms/div", fix((float)s_tdiv_us[tdiv] / 1000.0f, 2).s);
+    return tdiv;
+}
+
+/* Runs until a key is pressed; live events are displayed afterwards. */
+static void cmd_scope(EmbeddedCli *cli, char *args, void *ctx)
+{
+    (void)cli; (void)ctx;
+    bool ascii = false, once = false, hold = false;
+    for (uint16_t i = 1; i <= embeddedCliGetTokenCount(args); i++) {
+        if (strcmp(arg(args, i), "ascii") == 0) {
+            ascii = true;
+        } else if (strcmp(arg(args, i), "once") == 0) {
+            once = true;
+        } else {
+            out("usage: scope [once] [ascii]\r\n");
+            return;
+        }
+    }
+    if (once) {
+        scope_frame(SCOPE_AUTO, ascii);
+        out("\r\n");
+        return;
+    }
+
+    int wanted = SCOPE_AUTO, used = 0;
+    out("\x1b[2J");
+    for (;;) {
+        if (!hold) {
+            out("\x1b[H");
+            used = scope_frame(wanted, ascii);
+            out("%s | +/- zoom, a auto, space hold, q quit\x1b[J", wanted == SCOPE_AUTO ? " (auto)" : "");
+        }
+        ulTaskNotifyTakeIndexed(0, pdTRUE, pdMS_TO_TICKS(100));
+        char c;
+        while (console_read(&c, 1) != 0u) {
+            if (c == 'q' || c == KEY_CTRL_C) {
+                out("\r\n");
+                return;
+            } else if (c == ' ') {
+                hold = !hold;
+            } else if (c == 'a') {
+                wanted = SCOPE_AUTO;
+            } else if (c == '+' && used > 0) {
+                wanted = --used;
+            } else if (c == '-' && used < TDIV_COUNT - 1) {
+                wanted = ++used;
+            }
+        }
+    }
+}
+
 /* --------------------------------------------------------- configuration */
 
 static void cmd_net(EmbeddedCli *cli, char *args, void *ctx)
@@ -495,6 +615,8 @@ static const CliCommandBinding s_commands[] = {
     { "status", "Overview: network, stream, latency, clock", true, NULL, cmd_status },
     { "stats", "Counters of each stage, from ethernet to DAC\r\n\tstats reset: clear them", true, NULL, cmd_stats },
     { "watch", "Live stream view\r\n\twatch [period ms] | off (or Ctrl-C)", true, NULL, cmd_watch },
+    { "scope", "Oscilloscope view of the signal sent to the DAC\r\n"
+               "\tscope [ascii]: live, q or Ctrl-C to quit\r\n\tscope once [ascii]: one picture", true, NULL, cmd_scope },
     { "log", "Event history\r\n\tlog on|off: live display", true, NULL, cmd_log },
     { "prof", "Execution time of each stage", true, NULL, cmd_prof },
     { "tasks", "FreeRTOS tasks, CPU load and stacks", true, NULL, cmd_tasks },

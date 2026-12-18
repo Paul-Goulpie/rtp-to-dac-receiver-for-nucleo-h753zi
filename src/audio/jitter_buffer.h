@@ -21,6 +21,7 @@
 #define JB_SIZE          1024u /* samples, power of two */
 #define JB_MASK          (JB_SIZE - 1u)
 #define JB_MAX_AHEAD     (JB_SIZE / 2u) /* furthest writable position */
+#define JB_HISTORY       (JB_SIZE - JB_MAX_AHEAD - 1u) /* played samples still readable */
 #define JB_MAX_PACKET    240u           /* 5 ms at 48 kHz */
 #define JB_GUARD         2u  /* cells the DMA may be fetching right now */
 #define JB_PIPELINE      1u  /* DAC holding register, in samples */
@@ -145,6 +146,14 @@ void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac);
  * has just timed out.
  */
 bool jb_tick(jb_t *jb, uint32_t rd);
+
+/*
+ * Played samples stay in the ring: copy those from *pos up to rd (excluded),
+ * as sent to the DAC. Only the last JB_HISTORY ones are guaranteed, so *pos is
+ * moved forward when it is older. Needs no serialization.
+ */
+uint32_t jb_history(const jb_t *jb, uint32_t rd, uint32_t *pos, int16_t *out, uint8_t *concealed,
+                    uint32_t max);
 
 /* Next sample period in timer ticks (first order sigma-delta). */
 static inline uint32_t jb_next_period(jb_t *jb)

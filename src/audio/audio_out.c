@@ -1,5 +1,8 @@
 #include "audio_out.h"
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 #include "app_config.h"
 #include "board.h"
 #include "clock_cal.h"
@@ -234,6 +237,22 @@ uint32_t audio_read_position(void)
     uint32_t rd  = read_position();
     audio_unlock(key);
     return rd;
+}
+
+bool audio_capture(int16_t *out, uint8_t *concealed, uint32_t n)
+{
+    uint32_t pos = audio_read_position();
+    for (uint32_t done = 0; done < n;) {
+        vTaskDelay(pdMS_TO_TICKS(4)); /* 192 samples, the history holds 511 */
+        uint32_t from = pos;
+        uint32_t got  = jb_history(&s_jb, audio_read_position(), &pos, out + done, concealed + done, n - done);
+        /* Not locked, so check afterwards that nothing was overwritten */
+        if (pos - got != from || audio_read_position() - from > JB_HISTORY) {
+            return false;
+        }
+        done += got;
+    }
+    return true;
 }
 
 void audio_ring_map(char *out, uint32_t len, uint32_t samples_per_char)

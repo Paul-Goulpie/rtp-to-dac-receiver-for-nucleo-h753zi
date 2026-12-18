@@ -382,6 +382,21 @@ void jb_set_tone(jb_t *jb, uint32_t freq_hz)
     jb->tone_inc   = (uint32_t)(((uint64_t)freq_hz << 32) / jb->fs_hz);
 }
 
+uint32_t jb_history(const jb_t *jb, uint32_t rd, uint32_t *pos, int16_t *out, uint8_t *concealed,
+                    uint32_t max)
+{
+    if (rd - *pos > JB_HISTORY) {
+        *pos = rd - JB_HISTORY;
+    }
+    uint32_t n = 0;
+    for (; n < max && *pos != rd; n++, (*pos)++) {
+        out[n] = (int16_t)ring_get(jb, *pos);
+        /* The kind is cleared after playback, but only filled cells hold a full ramp */
+        concealed[n] = CELL_RAMP(jb->cell[*pos & JB_MASK]) == JB_RAMP;
+    }
+    return n;
+}
+
 void jb_snapshot(jb_t *jb, jb_snapshot_t *out, bool reset_extrema)
 {
     out->stats        = jb->stats;

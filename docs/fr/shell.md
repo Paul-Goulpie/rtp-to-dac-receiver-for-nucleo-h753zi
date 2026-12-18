@@ -10,6 +10,7 @@ les flèches parcourent l'historique, `help <commande>` donne le détail.
 | `status` | réseau, flux, latence et horloge |
 | `stats` / `stats reset` | compteurs de chaque étape, d'Ethernet au DAC |
 | `watch [ms]` / `watch off` | une ligne par période, Ctrl-C arrête |
+| `scope` / `scope once` | vue oscilloscope, en direct / une seule image |
 | `log` / `log on` / `log off` | 64 derniers événements / affichage en direct |
 | `prof` | temps d'exécution de chaque étape |
 | `tasks` | charge CPU depuis l'appel précédent, piles libres |
@@ -61,6 +62,52 @@ puis les incréments des compteurs d'erreur et la jauge du buffer.
 
 Pour choisir la latence : laisser tourner `watch` quelques minutes, regarder la
 marge minimale, et réduire `audio latency` de la part qui ne sert jamais.
+
+## Oscilloscope : `scope`
+
+Dessine les échantillons tels qu'envoyés au DAC : après volume et masquage, tonalité
+de test comprise. Capture sur la carte, flux de 440 Hz avec 3 % de paquets supprimés :
+
+```
+440.0 Hz, peak 69.6 %, rms 47.5 % of full scale, after volume (87 %)
++100 % .         .         .         .         .         .         .
+
+       .   ⣀⡤⣄   .         .      ⣠⡤⣄.         .         ⣠⢤⣀       .
+          ⣴⠋ ⢸⡆                 ⢀⡼⠃ ⠈⢳⡀                ⢀⡞⠁ ⠙⣦
+       . ⣰⠃   ⢻⡀ .         .    ⣼⠁   ⠈⢷⡀       .      ⢀⡟ .  ⠘⣧     .
+        ⢰⡏     ⢳⡀              ⣸⠃     ⠘⣧              ⡼⠁     ⠹⡆             ⢀
+       ⢀⡾       ⠻⣆         .  ⢠⡏     . ⠘⡆      .     ⢸⠃  .    ⢹⡀   .        ⣾
+       ⣸⠃        ⠘⢧           ⡾         ⢻⡀          ⢠⡏        ⠈⣧           ⢰⠇
+   0 % ⠏---------+⠘⣧-------+-⢰⠃------+--⠈⣇-----+----⣼⠁---+-----⢸⡆--+-------⡟-
+                   ⠘⡆       ⢠⡟           ⢹⡄        ⢰⠇           ⢻⡀        ⣼⠁
+       .         .  ⢻⡀     .⣼⠁       .    ⢳    .  ⢀⡟     .      ⠈⣧ .     ⢰⠇
+                    ⠈⣧     ⢰⠇             ⠘⣇      ⣼⠁             ⠹⡆     ⢀⡞
+       .         .   ⠹⡆   ⢠⡏         .     ⠸⣆  . ⣰⠃      .        ⢻⡄    ⡼⠁
+                      ⢻⡀ ⣠⠟                 ⠹⣆  ⣰⠋                 ⢻⣄ ⢀⡾⠁
+       .         .    ⠈⠙⠚⠁ .         .       ⠈⠓⠚⠁        .         .⠙⠓⠋
+
+-100 % .         .         .         .         .         .         .
+conceal      ~~~
+1.00 ms/div (auto) | +/- zoom, a auto, space hold, q quit
+```
+
+L'image commence sur un front montant, donc un signal périodique reste immobile. `~`
+signale les échantillons masqués. L'échelle verticale et la base de temps sont
+automatiques.
+
+| Touche | Effet |
+|--------|-------|
+| `+` / `-` | zoom, de 0,05 à 5 ms par division |
+| `a` | base de temps automatique |
+| espace | fige / reprend |
+| `q` ou Ctrl-C | quitte |
+
+- Chaque image vient d'une capture de 85 ms, à environ 5 images par seconde.
+- La fréquence n'est donnée que pour un signal périodique. Des trous peuvent la
+  masquer.
+- Il faut 80 colonnes, 21 lignes et un terminal UTF-8. Sinon, `scope ascii` dessine
+  avec des `*`.
+- Les événements en direct s'affichent à la sortie.
 
 ## LED
 
