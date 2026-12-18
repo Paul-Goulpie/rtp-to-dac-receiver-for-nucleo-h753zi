@@ -1,0 +1,161 @@
+/*
+ * Jitter buffer with adaptive clock recovery.
+ *
+ * Portable code: no RTOS, no register access. The same file runs on the target
+ * and in the host simulation (tests/host).
+ *
+ * The ring is read directly by the DAC DMA. All positions are absolute 32-bit
+ * sample counters; the ring index is the position modulo JB_SIZE.
+ *
+ * Calls must be serialized by the caller (the target masks the audio interrupt
+ * around task-level calls).
+ */
+#ifndef JITTER_BUFFER_H
+#define JITTER_BUFFER_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "rtp_parse.h"
+
+#define JB_SIZE          1024u /* samples, power of two */
+#define JB_MASK          (JB_SIZE - 1u)
+#define JB_MAX_AHEAD     (JB_SIZE / 2u) /* furthest writable position */
+#define JB_MAX_PACKET    240u           /* 5 ms at 48 kHz */
+#define JB_GUARD         2u  /* cells the DMA may be fetching right now */
+#define JB_PIPELINE      1u  /* DAC holding register, in samples */
+#define JB_RAMP          32u /* fade-in length after a gap, in samples */
+#define JB_LATENCY_MAX   400u
+#define JB_SILENCE       0x8000u /* offset binary mid-scale */
+
+typedef enum {
+    JB_RESYNC_NONE = 0,
+    JB_RESYNC_START,   /* first packet of a stream */
+    JB_RESYNC_SSRC,    /* sender restarted */
+    JB_RESYNC_TS_JUMP, /* timestamp far outside of the window */
+    JB_RESYNC_LATE,    /* packets keep arriving too late */
+    JB_RESYNC_LEVEL,   /* filtered margin out of range */
+    JB_RESYNC_USER,    /* configuration changed */
+} jb_resync_t;
+
+typedef struct {
+    uint32_t packets;
+    uint32_t malformed;
+    uint32_t lost;        /* from sequence numbers */
+    uint32_t reordered;   /* late or duplicated sequence numbers */
+    uint32_t late;        /* packets dropped, already played */
+    uint32_t samples;     /* samples written in the ring */
+    uint32_t concealed;   /* synthetic samples really played */
+    uint32_t gaps;        /* number of concealment bursts played */
+    uint32_t resyncs;
+    uint32_t underruns;   /* control tick ran too late */
+} jb_stats_t;
+
+typedef struct {
+    /* --- configuration --- */
+    uint32_t fs_hz;
+    uint32_t period_nom;  /* timer ticks per sample */
+    uint32_t tick;        /* samples between two jb_tick() calls */
+    uint32_t latency;     /* target packetization + buffering, samples */
+    uint32_t margin_min;  /* lowest acceptable arrival margin, samples */
+    int32_t  gain_q15;
+
+    /* --- ring --- */
+    uint16_t *ring;          /* finalized, offset binary, read by the DMA */
+    int16_t   pcm[JB_SIZE];  /* samples as received, so that cells can be
+                                finalized again when a late packet shows up */
+    uint8_t   cell[JB_SIZE]; /* cell state, see jitter_buffer.c */
+    uint32_t  walk;          /* next position to finalize */
+    uint32_t  released;      /* next position to release after playback */
+    int32_t   last;          /* last finalized value */
+    int32_t   fade;          /* decaying value a fade-in starts from */
+    uint32_t  ramp;          /* remaining fade-in samples */
+    bool      last_released_fill;
+    bool      primed;        /* real audio played since the stream start */
+
+    /* --- stream --- */
+    bool        active;
+    jb_resync_t resync_req;
+    jb_resync_t resync_last;
+    uint32_t    ssrc;
+    uint32_t    ts_offset;
+    uint16_t    seq_next;
+    uint8_t     payload_type;
+    uint32_t    packet_len;  /* samples */
+    uint32_t    last_rx;     /* read position at the last packet */
+    uint32_t    last_write;  /* write position of the last packet */
+    uint32_t    late_since;
+    bool        late_run;
+
+    /* --- clock recovery --- */
+    float    target;    /* wanted margin, samples */
+    float    margin;    /* last measured margin, samples */
+    float    margin_f;  /* low-pass filtered margin */
+    float    margin_lo; /* extrema since the last snapshot */
+    float    margin_hi;
+    float    jitter;    /* RFC 3550 estimator, samples */
+    float    integ;     /* ppm */
+    float    ppm;       /* > 0: play faster */
+    uint32_t locked_for;         /* samples since the last resync */
+    volatile uint32_t period_q16; /* wanted sample period, ticks Q16 */
+    uint32_t sd_acc;             /* sigma-delta remainder, Q16 */
+
+    /* --- test tone --- */
+    uint32_t tone_inc;
+    uint32_t tone_phase;
+    int16_t  sine[257];
+
+    jb_stats_t stats;
+} jb_t;
+
+typedef struct {
+    jb_stats_t  stats;
+    bool        active;
+    bool        tone;
+    jb_resync_t resync_last;
+    uint32_t    ssrc;
+    uint8_t     payload_type;
+    uint32_t    packet_len;
+    uint32_t    latency_cfg;
+    uint32_t    margin_min;
+    float       latency; /* current packetization + margin + DAC, samples */
+    float       target;
+    float       margin_f;
+    float       margin_lo;
+    float       margin_hi;
+    float       jitter;
+    float       ppm;
+    bool        tracking; /* false during fast acquisition */
+} jb_snapshot_t;
+
+void jb_init(jb_t *jb, uint16_t *ring, uint32_t fs_hz, uint32_t period_nom,
+             uint32_t tick_samples);
+
+/*
+ * Store one packet. rd is the position the DMA fetches next, frac the elapsed
+ * part [0..1[ of the current sample period.
+ */
+void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac);
+
+/*
+ * Control tick: releases played cells and finalizes the ones about to be
+ * played. Integer only, safe in an interrupt. Returns true when the stream
+ * has just timed out.
+ */
+bool jb_tick(jb_t *jb, uint32_t rd);
+
+/* Next sample period in timer ticks (first order sigma-delta). */
+static inline uint32_t jb_next_period(jb_t *jb)
+{
+    uint32_t acc = jb->sd_acc + jb->period_q16;
+    jb->sd_acc = acc & 0xFFFFu;
+    return acc >> 16;
+}
+
+void jb_set_latency(jb_t *jb, uint32_t latency, uint32_t margin_min);
+void jb_set_tone(jb_t *jb, uint32_t freq_hz); /* 0: off */
+void jb_snapshot(jb_t *jb, jb_snapshot_t *out, bool reset_extrema);
+void jb_reset_stats(jb_t *jb);
+const char *jb_resync_name(jb_resync_t reason);
+
+#endif
