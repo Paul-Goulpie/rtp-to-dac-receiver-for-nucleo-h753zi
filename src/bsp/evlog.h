@@ -29,9 +29,15 @@ typedef struct {
     uint32_t a;
     uint32_t b;
     uint8_t  id;
+    uint8_t  channel; /* 1, 2, or 0 when not related to a channel */
 } ev_t;
 
-void ev_log(ev_id_t id, uint32_t a, uint32_t b);
+void ev_log_channel(ev_id_t id, uint32_t channel, uint32_t a, uint32_t b);
+
+static inline void ev_log(ev_id_t id, uint32_t a, uint32_t b)
+{
+    ev_log_channel(id, 0, a, b);
+}
 
 /*
  * Copy the event at *cursor and advance it. Returns false when there is none.

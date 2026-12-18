@@ -26,11 +26,11 @@ bool clock_cal_poll(void);
 
 /*
  * Timer ticks in the last window, to compare with CLOCK_CAL_NOMINAL. Returns
- * false if there is no new window. Single caller, at a higher interrupt priority
- * than TIM16. Applying every window, without gap, is what keeps the accumulated
+ * false if there is no new window since *seen, owned by the caller. Must be called
+ * at a higher interrupt priority than TIM16. Applying every window, without gap, is what keeps the accumulated
  * time error bounded.
  */
-bool clock_cal_fetch(uint32_t *ticks);
+bool clock_cal_fetch(uint32_t *seen, uint32_t *ticks);
 
 /* Average error of the board clock in ppm, > 0 when it runs fast. */
 float clock_cal_ppm(void);

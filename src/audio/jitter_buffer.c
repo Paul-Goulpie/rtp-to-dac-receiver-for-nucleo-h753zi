@@ -425,6 +425,8 @@ void jb_snapshot(jb_t *jb, jb_snapshot_t *out, bool reset_extrema)
 void jb_reset_stats(jb_t *jb)
 {
     memset(&jb->stats, 0, sizeof(jb->stats));
+    jb->margin_lo = jb->margin;
+    jb->margin_hi = jb->margin;
 }
 
 const char *jb_resync_name(jb_resync_t reason)

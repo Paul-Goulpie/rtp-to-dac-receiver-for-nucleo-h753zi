@@ -5,11 +5,13 @@ i $ORIGIN/AudioModel.cs
 mach create "nucleo"
 machine LoadPlatformDescription @platforms/boards/nucleo_h753zi.repl
 sysbus Unregister sysbus.timer6
+sysbus Unregister sysbus.timer7
 sysbus Unregister sysbus.dma1
 machine LoadPlatformDescription $ORIGIN/audio.repl
 emulation CreateSwitch "lan"
 connector Connect sysbus.ethernet lan
 connector Connect sysbus.sender lan
+connector Connect sysbus.sender2 lan
 sysbus LoadELF $ORIGIN/../../build/rtp-dac.elf
 # Boot address option byte; Renode would otherwise pick the lowest segment (ITCM)
 sysbus.cpu VectorTableOffset 0x08000000

@@ -2,10 +2,11 @@
 
 *[Version française](README.fr.md)*
 
-Plays an RTP audio stream (L16, 48 kHz, mono) on the internal 12-bit DAC of an
-STM32H753, with 1 ms of latency and without PTP: the clock drift between sender
-and receiver is measured and compensated locally.
+Plays two independent RTP audio streams (L16, 48 kHz, mono) on the two channels of
+the internal 12-bit DAC of an STM32H753, with 1 ms of latency and without PTP: the
+clock drift between each sender and the receiver is measured and compensated locally.
 
+- Two channels, each with its own stream, sample clock and settings
 - Unicast or **multicast** (IGMPv2), selected at run time
 - Sample clock adjusted by a **sigma-delta on the timer period, at every sample,
   by DMA**: no resampling, no interrupt per sample
@@ -17,8 +18,8 @@ and receiver is measured and compensated locally.
 - Plain Makefile, OpenOCD and GDB
 
 > **Status.** Tested on a NUCLEO-H753ZI (silicon revision V) with a GStreamer
-> sender on a direct Ethernet link: 1.00 ms, nothing lost nor concealed in 40 s of
-> multicast, about 4 % CPU. The analog signal on PA4 has not been measured.
+> sender on a direct Ethernet link: 1.00 ms on both channels, no packet lost, about
+> 10 % CPU with two streams. The analog signals have not been measured.
 > Details and results: [Testing](docs/en/testing.md).
 
 ## Quick start
@@ -34,10 +35,16 @@ make monitor        # debug shell, PORT=/dev/ttyACM0 by default
 make debug          # flash, then stop in main() under GDB
 ```
 
-Wiring: Ethernet cable, USB cable on the ST-LINK connector, and the audio output
-on **PA4** (CN7 pin 17, Arduino D24) with ground. The signal is centred on
-1.65 V: add a series capacitor (10 µF) and an amplifier input. The DAC cannot
-drive headphones or a loudspeaker.
+Wiring: Ethernet cable, USB cable on the ST-LINK connector, and the audio outputs
+with ground:
+
+| Channel | Pin | Connector | Default stream |
+|---------|-----|-----------|----------------|
+| 1 | **PA4** | CN7 pin 17, D24 | unicast, port 5004 |
+| 2 | **PA5** | CN7 pin 10, D13 | unicast, port 5006 |
+
+The signals are centred on 1.65 V: add a series capacitor (10 µF) and an amplifier
+input. The DAC cannot drive headphones or a loudspeaker.
 
 ## Send a stream
 
@@ -57,7 +64,11 @@ In multicast, type `rtp multicast 239.1.2.3 5004` in the shell and send to:
   udpsink host=239.1.2.3 port=5004 auto-multicast=true ttl-mc=1
 ```
 
-To start in multicast at boot: `make GROUP=239.1.2.3 flash`.
+For the second channel, put its number first: `rtp 2 multicast 239.1.2.4 5004`. Both
+channels may use the same port, or even play the same stream.
+
+To start in multicast at boot: `make GROUP=239.1.2.3 GROUP2=239.1.2.4 flash` (ports
+5004 and 5006).
 
 ## About the 1 ms
 

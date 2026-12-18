@@ -76,13 +76,12 @@ void TIM16_IRQHandler(void)
     prev = now;
 }
 
-ITCM_CODE bool clock_cal_fetch(uint32_t *ticks)
+ITCM_CODE bool clock_cal_fetch(uint32_t *seen, uint32_t *ticks)
 {
-    static uint32_t seen;
-    if (seen == s_windows) {
+    if (*seen == s_windows) {
         return false;
     }
-    seen   = s_windows;
+    *seen  = s_windows;
     *ticks = s_ticks;
     return true;
 }

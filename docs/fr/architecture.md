@@ -12,6 +12,9 @@
                                            └─ marge ─> PI ─> sigma-delta ─DMA─> TIM6 ARR
 ```
 
+Le schéma montre le canal 1. Le canal 2 a son propre jitter buffer, sa boucle et son
+ring, avec TIM7 et PA5 ; seule la réception est commune.
+
 1. Le MAC filtre les adresses et vérifie les checksums ; son DMA range la trame.
 2. L'interruption réveille `eth_rx`, la tâche la plus prioritaire.
 3. La tâche prend le verrou de lwIP et exécute la pile elle-même
@@ -28,14 +31,16 @@
 |------|---------|-----------|--------------|
 | DMA1 S0 | DAC1 ch1 | ring (1024 × 16 bits) → `DHR12L1` | erreurs seulement |
 | DMA1 S1 | TIM6 update | périodes (24 × 16 bits) → `TIM6->ARR` | moitié/fin : **tick de 250 µs** |
+| DMA1 S2 | DAC1 ch2 | ring du canal 2 → `DHR12L2` | erreurs seulement |
+| DMA1 S3 | TIM7 update | périodes du canal 2 → `TIM7->ARR` | moitié/fin : **tick de 250 µs** |
 | DMA2 S0 | USART3 RX | circulaire, 256 octets | moitié/fin + ligne UART au repos |
 | DMA2 S1 | USART3 TX | ring de 2 Ko | fin de transfert |
 | DMA ETH | - | 16 descripteurs RX et 8 TX | trame reçue |
 
-Le flux S1 remplit deux rôles. Il donne au timer une nouvelle période à chaque
-échantillon, et ses interruptions de moitié/fin servent de tick de contrôle,
-synchrone avec l'horloge audio : le tick du prototype STM32F4 (TIM7) n'est plus
-nécessaire.
+Les flux S1 et S3 remplissent deux rôles. Ils donnent à leur timer une nouvelle
+période à chaque échantillon, et leurs interruptions de moitié/fin servent de tick de
+contrôle du canal, synchrone avec son horloge audio : pas de timer de tick séparé,
+contrairement au prototype STM32F4.
 
 Le ring contient des échantillons 16 bits en binaire décalé. Le registre du DAC
 aligné à gauche garde les 12 bits de poids fort : aucune conversion à faire.
@@ -55,9 +60,26 @@ aligné à gauche garde les 12 bits de poids fort : aucune conversion à faire.
 | `netmgr` | 2 | lecture du PHY toutes les 100 ms, LED |
 | `shell` | 1 | shell de debug |
 
-La seule donnée partagée entre les tâches et le tick audio est le jitter buffer.
-Les tâches masquent le tick avec `BASEPRI` pendant quelques microsecondes quand
-elles l'utilisent.
+Les seules données partagées entre les tâches et les ticks audio sont les jitter
+buffers. Les tâches masquent les deux ticks avec `BASEPRI` pendant quelques
+microsecondes quand elles les utilisent.
+
+## Deux canaux
+
+Les deux flux peuvent venir d'émetteurs différents, donc d'horloges différentes : un
+timer commun ne pourrait en suivre qu'une. Chaque canal a donc son timer, ses flux DMA,
+son jitter buffer, sa boucle et ses compteurs. Une perte, une resync ou un arrêt sur un
+canal ne touche pas l'autre.
+
+**Sockets.** lwIP refuse deux sockets sur le même port, or les flux multicast utilisent
+souvent tous le port 5004. Il y a un socket par port utilisé, et le callback RTP donne
+le paquet à chaque canal dont l'adresse correspond.
+
+**Alignement.** Les canaux ne sont pas verrouillés l'un à l'autre. Avec le même flux sur
+les deux, l'écart entre leurs latences est resté sous 1 µs sur la carte ; avec deux flux
+du même PC, sous 4 µs. Cela convient à deux sorties mono ou à une stéréo ordinaire, mais
+une perte ou une resync sur un canal n'est pas reproduite sur l'autre. Une paire stéréo
+qui doit rester alignée à l'échantillon demande un seul flux à deux canaux, non géré ici.
 
 ## Horloges
 
@@ -75,7 +97,7 @@ milliers de ppm et varient de centaines de ppm : une boucle de correction fondé
 les seuls paquets ne peut pas suivre.
 
 La référence est donc le quartz 32,768 kHz (LSE). TIM16 capture ses fronts avec
-l'horloge qui pilote aussi TIM6. Toutes les 4 ms, le tick audio convertit la durée
+l'horloge qui pilote aussi TIM6 et TIM7. Toutes les 4 ms, le tick audio convertit la durée
 mesurée en période pour 0 ppm. Les fenêtres se suivent sans trou, donc les erreurs
 ne s'accumulent pas : il reste la variation pendant le retard de la mesure, soit
 quelques microsecondes.
@@ -167,10 +189,10 @@ L'émission est copiée en SRAM D2. Elle ne concerne qu'ARP, DHCP, IGMP et ping.
 
 ## Limites
 
-- L16 mono 48 kHz uniquement. Le payload type est affiché, pas vérifié.
+- Deux flux, L16 mono 48 kHz uniquement. Le payload type est affiché, pas vérifié.
 - Paquets de 240 échantillons au plus (5 ms), latence de 400 échantillons au plus
   (8,3 ms).
-- 3 adresses multicast dans le filtre du MAC, dont une utilisée par IGMP.
+- 3 adresses multicast dans le filtre du MAC : IGMP et une par canal.
 - Pas de fragments IP (donc pas de `ping` de plus de 1472 octets).
 - La configuration n'est pas sauvegardée : valeurs par défaut dans
   `src/app_config.h`.

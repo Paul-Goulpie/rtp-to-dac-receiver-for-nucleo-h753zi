@@ -12,6 +12,9 @@
                                           └─ margin ─> PI ─> sigma-delta ─DMA─> TIM6 ARR
 ```
 
+The diagram shows channel 1. Channel 2 has its own jitter buffer, loop and ring, with
+TIM7 and PA5; only the reception is shared.
+
 1. The MAC filters addresses and checks the checksums, its DMA stores the frame.
 2. The interrupt wakes `eth_rx`, the highest priority task.
 3. The task takes the lwIP core lock and runs the stack itself
@@ -27,13 +30,15 @@
 |--------|---------|----------|-----------|
 | DMA1 S0 | DAC1 ch1 | ring (1024 × 16 bits) → `DHR12L1` | errors only |
 | DMA1 S1 | TIM6 update | periods (24 × 16 bits) → `TIM6->ARR` | half/full: **250 µs tick** |
+| DMA1 S2 | DAC1 ch2 | ring of channel 2 → `DHR12L2` | errors only |
+| DMA1 S3 | TIM7 update | periods of channel 2 → `TIM7->ARR` | half/full: **250 µs tick** |
 | DMA2 S0 | USART3 RX | circular, 256 bytes | half/full + UART idle line |
 | DMA2 S1 | USART3 TX | 2 KB ring | end of transfer |
 | ETH DMA | - | 16 RX and 8 TX descriptors | received frame |
 
-Stream S1 does two jobs. It gives the timer a new period for every sample, and
-its half/full interrupts are the control tick, synchronous with the sample clock:
-the tick of the STM32F4 prototype (TIM7) is not needed any more.
+Streams S1 and S3 do two jobs. They give their timer a new period for every sample,
+and their half/full interrupts are the control tick of the channel, synchronous with
+its sample clock: no separate tick timer, unlike the STM32F4 prototype.
 
 The ring holds 16-bit offset binary samples. The left-aligned DAC register keeps
 the 12 most significant bits, so no conversion is needed.
@@ -53,8 +58,25 @@ the 12 most significant bits, so no conversion is needed.
 | `netmgr` | 2 | PHY polling every 100 ms, LEDs |
 | `shell` | 1 | debug shell |
 
-The only data shared between the tasks and the audio tick is the jitter buffer.
-Tasks mask the tick with `BASEPRI` for a few microseconds while they use it.
+The only data shared between the tasks and the audio ticks are the jitter buffers.
+Tasks mask both ticks with `BASEPRI` for a few microseconds while they use them.
+
+## Two channels
+
+The two streams may come from different senders, so from different clocks: a common
+timer could only follow one of them. Each channel therefore has its own timer, DMA
+streams, jitter buffer, loop and counters. A loss, a resync or a stop on one channel
+does not touch the other.
+
+**Sockets.** lwIP refuses two sockets on the same port, yet multicast streams often
+all use 5004. There is one socket for each port in use, and the RTP callback gives the
+packet to every channel whose address matches.
+
+**Alignment.** The channels are not locked to each other. With the same stream on
+both, the difference between their latencies stayed within 1 µs on the board; with two
+streams from the same PC, within 4 µs. That is fine for two mono outputs or ordinary
+stereo, but a loss or a resync on one channel is not mirrored on the other. A stereo
+pair that must stay sample-exact needs a single two-channel stream, not supported here.
 
 ## Clocks
 
@@ -72,7 +94,7 @@ off and wander by hundreds of ppm: a correction loop based on the packets alone
 cannot follow that.
 
 The 32.768 kHz crystal (LSE) is therefore the reference. TIM16 captures its edges
-with the clock that also drives TIM6. Every 4 ms the audio tick turns the measured
+with the clock that also drives TIM6 and TIM7. Every 4 ms the audio tick turns the measured
 length into the period for 0 ppm. Windows follow each other without gap, so the
 errors do not accumulate: what remains is the wander during the delay of the
 measurement, a few microseconds.
@@ -158,9 +180,9 @@ Transmission is copied to D2 SRAM. It only concerns ARP, DHCP, IGMP and ping.
 
 ## Limits
 
-- L16 mono 48 kHz only. The payload type is displayed, not checked.
+- Two streams, L16 mono 48 kHz only. The payload type is displayed, not checked.
 - Packets up to 240 samples (5 ms), latency up to 400 samples (8.3 ms).
-- 3 multicast addresses in the MAC filter, one of them used by IGMP.
+- 3 multicast addresses in the MAC filter: IGMP and one for each channel.
 - No IP fragments (so no `ping` larger than 1472 bytes).
 - The configuration is not saved: defaults are in `src/app_config.h`.
 - Several receivers on the same stream are not phase-aligned: this needs PTP.

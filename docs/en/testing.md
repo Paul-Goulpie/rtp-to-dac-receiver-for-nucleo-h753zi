@@ -11,9 +11,10 @@ second.
 
 ## Emulated board: `make emu RENODE=<path>`
 
-Runs the real `.elf` in [Renode](https://renode.io) (tested with 1.17.1). An
-emulated sender, 100 ppm faster than the board, streams in multicast over the
-emulated Ethernet; the DAC output is recorded and analysed. Takes about 30 s.
+Runs the real `.elf` in [Renode](https://renode.io) (tested with 1.17.1). Two
+emulated senders, 100 ppm faster and 60 ppm slower than the board, stream in multicast
+on two groups and the same port; both DAC outputs are recorded and analysed. Takes
+about two minutes.
 
 Renode has no DAC, and its DMA has neither circular mode nor half-transfer
 interrupt: `tests/renode/AudioModel.cs` provides these models. Clocks, caches and real
@@ -37,22 +38,44 @@ lowest margin seen was 323 µs out of 729. Clock correction: -23 ppm, ±1.5.
 These runs used the ST-LINK clock (`CLOCK=hse`). The multicast 250 µs case was run
 again for 30 s with the internal oscillator, now the default: 1.00 ms, 0 / 0 / 0.
 
+### Two streams
+
+Internal oscillator, one GStreamer process for each stream:
+
+| Channel 1 / channel 2 | Latency | Lost | Concealed samples |
+|-----------------------|---------|------|-------------------|
+| two groups, port 5004, 250 µs, 40 s | 1.00 / 1.00 ms | 0 / 0 | 0 / 1 |
+| same, 1 % loss on channel 2 only, 15 s | 1.00 / 1.00 ms | 0 / 616 | 0 / 7392 (= 616 × 12) |
+| same stream on both, 20 s | 1.00 / 1.00 ms | 0 / 0 | 0 / 0 |
+| unicast 5004 (125 µs) / 5006 (1 ms), 15 s | 1.00 / 1.27 ms | 0 / 0 | 0 / 6 |
+
+Stopping either sender or channel does not disturb the other. CPU load: about 10 %
+with 8000 packets per second.
+
+The few concealed samples without loss come from packets that arrive late. In the first
+run, the margin fell to 2 µs on channel 2 but stayed above 354 µs on channel 1, through
+the same path in the board: the delay most likely comes from the sending PC.
+
+### Execution times
+
 | Stage | Average | Maximum |
 |-------|---------|---------|
-| interrupt to task | 1.4 µs | 3.7 µs |
-| lwIP input | 4.8 µs | 14.4 µs |
-| audio tick (every 250 µs) | 1.8 µs | 2.1 µs |
+| interrupt to task | 1.4 µs | 18.2 µs |
+| lwIP input | 4.8 µs | 13.3 µs |
+| RTP and jitter buffer | 3.5 µs | 6.4 µs |
+| audio tick (every 250 µs, for each channel) | 1.7 µs | 2.1 µs |
 
 Also checked: DHCP, ping, multicast filtering, the codes sent to the DAC with the
 test tone (read through SWD), flashing and GDB.
 
-**Not checked:** the analog signal on PA4 (level, noise, distortion), a network with
+**Not checked:** the analog signals on PA4 and PA5 (level, noise, distortion,
+crosstalk), two senders with different clocks (only in Renode), a network with
 switches and other traffic, runs longer than one minute, another board.
 
 ## Power-up checklist
 
 1. `make flash`, then `make monitor`: the banner proves clocks and UART.
-2. `audio tone 1000`: 1 kHz on PA4, about 2.9 V peak to peak around 1.65 V.
+2. `audio tone 1000` (PA4), then `audio 2 tone 1000` (PA5): 1 kHz, about 2.9 V peak to peak around 1.65 V.
    A frequency counter gives 1000 Hz within the crystal tolerance.
 3. `log`: `board clock measured`, `ethernet ready`, `link up`, then `address`. A failure at step 1 of the
    Ethernet initialization means that the PHY does not provide its 50 MHz clock.

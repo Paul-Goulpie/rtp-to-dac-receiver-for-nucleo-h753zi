@@ -1,5 +1,5 @@
 //
-// Renode models of the parts the firmware uses in TIM6 and DAC1: an update
+// Renode models of the parts the firmware uses in TIM6, TIM7 and DAC1: an update
 // event raises both DMA requests, and the DAC records what it converts.
 //
 using System;
@@ -79,44 +79,45 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
     public class RecordingDac : IDoubleWordPeripheral, IWordPeripheral, IKnownSize, IGPIOReceiver
     {
-        public RecordingDac(IMachine machine) { DmaRequest = new GPIO(); }
+        public RecordingDac(IMachine machine) { DmaRequest1 = new GPIO(); DmaRequest2 = new GPIO(); }
 
-        // TIM6 TRGO: convert the holding register, then ask for the next one
-        public void OnGPIO(int number, bool value)
+        // TIM6 (0) and TIM7 (1) TRGO: convert the holding register, then ask for the next one
+        public void OnGPIO(int n, bool value)
         {
-            if(!value || (cr & 1) == 0)
+            var control = cr >> (16 * n);
+            if(!value || (control & 1) == 0)
             {
                 return;
             }
-            if(output != null)
+            output[n]?.Write(dhr[n]);
+            if((control & 0x1000) != 0)
             {
-                output.Write(dhr);
-            }
-            if((cr & 0x1000) != 0)
-            {
-                DmaRequest.Set(true); DmaRequest.Set(false);
+                var request = n == 0 ? DmaRequest1 : DmaRequest2;
+                request.Set(true); request.Set(false);
             }
         }
 
-        public void Record(string path) { output = new BinaryWriter(File.Create(path)); }
-        public void StopRecording() { output?.Dispose(); output = null; }
+        public void Record(int channel, string path) { output[channel - 1] = new BinaryWriter(File.Create(path)); }
+        public void StopRecording() { for(var i = 0; i < 2; i++) { output[i]?.Dispose(); output[i] = null; } }
 
         public uint ReadDoubleWord(long offset) { return offset == 0 ? cr : 0; }
         public void WriteDoubleWord(long offset, uint value)
         {
             if(offset == 0x00) { cr = value; }
-            if(offset == 0x0C) { dhr = (ushort)(value & 0xFFF0); }
+            if(offset == 0x0C) { dhr[0] = (ushort)(value & 0xFFF0); }
+            if(offset == 0x18) { dhr[1] = (ushort)(value & 0xFFF0); }
         }
         public ushort ReadWord(long offset) { return (ushort)ReadDoubleWord(offset); }
         public void WriteWord(long offset, ushort value) { WriteDoubleWord(offset, value); }
-        public void Reset() { cr = 0; dhr = 0; }
+        public void Reset() { cr = 0; dhr[0] = dhr[1] = 0; }
 
         public long Size => 0x400;
-        public GPIO DmaRequest { get; }
+        public GPIO DmaRequest1 { get; }
+        public GPIO DmaRequest2 { get; }
 
-        private BinaryWriter output;
+        private readonly BinaryWriter[] output = new BinaryWriter[2];
+        private readonly ushort[] dhr = new ushort[2];
         private uint cr;
-        private ushort dhr;
     }
 
     // DMA1 with what the stock model lacks: circular mode, half-transfer flag.
@@ -210,9 +211,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
     // RTP L16 sender with its own clock, plus a log of what the firmware sends.
     public class RtpSender : IMACInterface, IDoubleWordPeripheral, IKnownSize
     {
-        public RtpSender(IMachine machine)
+        // Sender n plays n kHz
+        public RtpSender(IMachine machine, int index)
         {
-            MAC = MACAddress.Parse("02:00:00:00:00:01");
+            this.index = index;
+            ssrc = (uint)(index << 16);
+            MAC = MACAddress.Parse("02:00:00:00:00:0" + index);
             timer = new LimitTimer(machine.ClockSource, 1000000000, this, "rtp", 250000,
                 direction: Direction.Ascending, workMode: WorkMode.Periodic, eventEnabled: true);
             timer.LimitReached += SendPacket;
@@ -261,7 +265,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Array.Copy(MAC.Bytes, 0, f, 6, 6);
             Put16(f, 12, 0x0800);
             f[14] = 0x45; Put16(f, 16, 20 + udpLength); f[22] = 16; f[23] = 17;
-            f[26] = 192; f[27] = 168; f[28] = 1; f[29] = 10;
+            f[26] = 192; f[27] = 168; f[28] = 1; f[29] = (byte)(9 + index);
             Array.Copy(dstIp, 0, f, 30, 4);
             var sum = 0;
             for(var i = 14; i < 34; i += 2) { sum += (f[i] << 8) | f[i + 1]; }
@@ -273,8 +277,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Put16(f, 52, (int)ssrc);
             for(var i = 0; i < samples; i++)
             {
-                // 1 kHz: exactly 48 samples per period
-                Put16(f, 54 + 2 * i, (short)(30000 * Math.Sin(2 * Math.PI * ((first + i) % 48) / 48.0)));
+                // Exactly 48 samples per period at 1 kHz
+                Put16(f, 54 + 2 * i, (short)(30000 * Math.Sin(2 * Math.PI * index * ((first + i) % 48) / 48.0)));
             }
             if(EthernetFrame.TryCreateEthernetFrame(f, true, out var frame))
             {
@@ -305,13 +309,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public event Action<EthernetFrame> FrameReady;
         public int Sent { get; private set; }
 
+        private readonly int index;
         private readonly IMachine machine;
         private readonly LimitTimer timer;
         private readonly List<string> log = new List<string>();
         private byte[] dstMac, dstIp;
         private int port, samples, dropEvery;
         private double period, remainder;
-        private uint timestamp = 0xFFFFF000, ssrc = 0x1233;
+        private uint timestamp = 0xFFFFF000, ssrc;
         private ushort sequence = 65000;
     }
 }

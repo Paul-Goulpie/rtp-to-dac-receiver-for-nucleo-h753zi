@@ -11,9 +11,10 @@ environ une seconde.
 
 ## Carte émulée : `make emu RENODE=<chemin>`
 
-Exécute le vrai `.elf` dans [Renode](https://renode.io) (testé avec la 1.17.1). Un
-émetteur émulé, plus rapide de 100 ppm que la carte, diffuse en multicast sur
-l'Ethernet émulé ; la sortie du DAC est enregistrée et analysée. Dure environ 30 s.
+Exécute le vrai `.elf` dans [Renode](https://renode.io) (testé avec la 1.17.1). Deux
+émetteurs émulés, plus rapide de 100 ppm et plus lent de 60 ppm que la carte, diffusent
+en multicast sur deux groupes et le même port ; les deux sorties du DAC sont
+enregistrées et analysées. Dure environ deux minutes.
 
 Renode n'a pas de DAC, et son DMA n'a ni mode circulaire ni interruption de
 mi-transfert : `tests/renode/AudioModel.cs` fournit ces modèles. Les horloges, les
@@ -39,23 +40,45 @@ Ces essais utilisaient l'horloge de la ST-LINK (`CLOCK=hse`). Le cas multicast 2
 a été refait pendant 30 s avec l'oscillateur interne, désormais par défaut : 1,00 ms,
 0 / 0 / 0.
 
+### Deux flux
+
+Oscillateur interne, un processus GStreamer par flux :
+
+| Canal 1 / canal 2 | Latence | Perdus | Échantillons masqués |
+|-------------------|---------|--------|----------------------|
+| deux groupes, port 5004, 250 µs, 40 s | 1,00 / 1,00 ms | 0 / 0 | 0 / 1 |
+| idem, 1 % de pertes sur le canal 2 seul, 15 s | 1,00 / 1,00 ms | 0 / 616 | 0 / 7392 (= 616 × 12) |
+| même flux sur les deux, 20 s | 1,00 / 1,00 ms | 0 / 0 | 0 / 0 |
+| unicast 5004 (125 µs) / 5006 (1 ms), 15 s | 1,00 / 1,27 ms | 0 / 0 | 0 / 6 |
+
+Arrêter un émetteur ou un canal ne perturbe pas l'autre. Charge CPU : environ 10 % avec
+8000 paquets par seconde.
+
+Les quelques échantillons masqués sans perte viennent de paquets arrivés en retard. Dans
+le premier essai, la marge est tombée à 2 µs sur le canal 2 mais est restée au-dessus de
+354 µs sur le canal 1, par le même chemin dans la carte : le retard vient très
+probablement du PC émetteur.
+
+### Temps d'exécution
+
 | Étape | Moyenne | Maximum |
 |-------|---------|---------|
-| interruption vers tâche | 1,4 µs | 3,7 µs |
-| entrée lwIP | 4,8 µs | 14,4 µs |
-| tick audio (toutes les 250 µs) | 1,8 µs | 2,1 µs |
+| interruption vers tâche | 1,4 µs | 18,2 µs |
+| entrée lwIP | 4,8 µs | 13,3 µs |
+| RTP et jitter buffer | 3,5 µs | 6,4 µs |
+| tick audio (toutes les 250 µs, pour chaque canal) | 1,7 µs | 2,1 µs |
 
 Vérifiés aussi : DHCP, ping, filtrage multicast, codes envoyés au DAC avec la
 tonalité de test (lus par SWD), programmation et GDB.
 
-**Non vérifiés :** le signal analogique sur PA4 (niveau, bruit, distorsion), un
-réseau avec switchs et autre trafic, des durées de plus d'une minute, une autre
+**Non vérifiés :** les signaux analogiques sur PA4 et PA5 (niveau, bruit, distorsion,
+diaphonie), deux émetteurs d'horloges différentes (seulement dans Renode), un réseau avec switchs et autre trafic, des durées de plus d'une minute, une autre
 carte.
 
 ## Vérifications au démarrage
 
 1. `make flash`, puis `make monitor` : la bannière valide les horloges et l'UART.
-2. `audio tone 1000` : 1 kHz sur PA4, environ 2,9 V crête à crête autour de 1,65 V.
+2. `audio tone 1000` (PA4), puis `audio 2 tone 1000` (PA5) : 1 kHz, environ 2,9 V crête à crête autour de 1,65 V.
    Un fréquencemètre donne 1000 Hz, à la tolérance du quartz près.
 3. `log` : `board clock measured`, `ethernet ready`, `link up`, puis `address`. Un échec à l'étape 1 de
    l'initialisation Ethernet signifie que le PHY ne fournit pas son horloge 50 MHz.

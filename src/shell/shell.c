@@ -31,6 +31,7 @@ static CLI_UINT     s_cli_buffer[BYTES_TO_CLI_UINTS(CLI_BUFFER_SIZE)];
 
 static uint32_t s_watch_ms; /* 0: off */
 static uint32_t s_watch_lines;
+static bool     s_watch_first; /* no previous counters to compare with */
 static bool     s_log_live = true;
 static uint32_t s_log_cursor;
 
@@ -101,10 +102,22 @@ static bool parse_u32(const char *s, uint32_t max, uint32_t *value)
     return true;
 }
 
-/* Optional port argument */
-static bool parse_port(const char *s, uint16_t *port)
+/*
+ * Optional channel number (1 or 2) before the other arguments. Returns the
+ * channel from 0, or -1 without number; *pos is the next argument.
+ */
+static int take_channel(char *args, uint16_t *pos)
 {
-    uint32_t v = RTP_DEFAULT_PORT;
+    const char *a = arg(args, 1);
+    bool given = a[0] >= '1' && a[0] < (char)('1' + AUDIO_CHANNELS) && a[1] == '\0';
+    *pos = given ? 2 : 1;
+    return given ? a[0] - '1' : -1;
+}
+
+/* Optional port argument */
+static bool parse_port(uint32_t ch, const char *s, uint16_t *port)
+{
+    uint32_t v = RTP_DEFAULT_PORT(ch);
     if (*s != '\0' && (!parse_u32(s, 65535u, &v) || v == 0u)) {
         return false;
     }
@@ -119,6 +132,11 @@ static void format_event(const ev_t *e, char *buf, size_t size)
     int n = snprintf(buf, size, "[%6lu.%06lu] ", U(e->time_us / 1000000u), U(e->time_us % 1000000u));
     buf += n;
     size -= (size_t)n;
+    if (e->channel != 0u) {
+        n = snprintf(buf, size, "ch%u ", e->channel);
+        buf += n;
+        size -= (size_t)n;
+    }
     switch ((ev_id_t)e->id) {
     case EV_BOOT:
         snprintf(buf, size, "boot, CPU %lu MHz", U(CPU_HZ / 1000000u));
@@ -158,7 +176,7 @@ static void format_event(const ev_t *e, char *buf, size_t size)
                  (long)(int32_t)e->b);
         break;
     case EV_AUDIO_DMA_ERR:
-        snprintf(buf, size, "audio DMA error, LISR %08lx DAC_SR %08lx", U(e->a), U(e->b));
+        snprintf(buf, size, "audio DMA error, flags %02lx DAC_SR %08lx", U(e->a), U(e->b));
         break;
     case EV_ETH_DMA_ERR:
         snprintf(buf, size, "ethernet DMA fatal error, DMACSR %08lx", U(e->a));
@@ -206,11 +224,16 @@ static void print_net(void)
         net_is_dhcp() ? "dhcp" : "static");
 }
 
-static void print_rtp(const jb_snapshot_t *s)
+static void print_channel(uint32_t ch)
+{
+    out("--- channel %lu, PA%lu\r\n", U(ch + 1u), U(4u + ch));
+}
+
+static void print_rtp(uint32_t ch, const jb_snapshot_t *s)
 {
     static const char *const modes[] = { "off", "unicast", "multicast" };
     rtp_session_t r;
-    rtp_session_get(&r);
+    rtp_session_get(ch, &r);
     out("rtp      : %s", modes[r.mode]);
     if (r.mode == RTP_MULTICAST) {
         out(" %s", ip_str(ip4_addr_get_u32(&r.group)).s);
@@ -227,7 +250,7 @@ static void print_rtp(const jb_snapshot_t *s)
     out("\r\n");
 }
 
-static void print_audio(const jb_snapshot_t *s)
+static void print_audio(uint32_t ch, const jb_snapshot_t *s)
 {
     out("latency  : %s ms configured", fix(SAMPLES_TO_MS(s->latency_cfg), 2).s);
     if (s->active) {
@@ -243,21 +266,47 @@ static void print_audio(const jb_snapshot_t *s)
             out("note     : packets are too long for this latency, see 'help audio'\r\n");
         }
     }
-    out("clock    : %s ppm (sender), ", fix(s->ppm, 2).s);
-    out("board error %s ppm compensated\r\n", fix(clock_cal_ppm(), 1).s);
-    out("volume   : %lu %%\r\n", U(audio_get_volume()));
+    out("clock    : %s ppm (sender)\r\n", fix(s->ppm, 2).s);
+    out("volume   : %lu %%\r\n", U(audio_get_volume(ch)));
 }
 
 static void cmd_status(EmbeddedCli *cli, char *args, void *ctx)
 {
     (void)cli; (void)args; (void)ctx;
-    jb_snapshot_t s;
-    audio_get(&s, false);
     out("uptime   : %lu s, heap free %lu bytes (min %lu)\r\n", U(xTaskGetTickCount() / configTICK_RATE_HZ),
         U(xPortGetFreeHeapSize()), U(xPortGetMinimumEverFreeHeapSize()));
+    out("clock    : board error %s ppm, compensated\r\n", fix(clock_cal_ppm(), 1).s);
     print_net();
-    print_rtp(&s);
-    print_audio(&s);
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        jb_snapshot_t s;
+        audio_get(ch, &s, false);
+        print_channel(ch);
+        print_rtp(ch, &s);
+        print_audio(ch, &s);
+    }
+}
+
+static void print_stages(uint32_t ch)
+{
+    jb_snapshot_t s;
+    rtp_session_t r;
+    char map[MAP_CHARS + 1u];
+    audio_get(ch, &s, false);
+    rtp_session_get(ch, &r);
+    audio_ring_map(ch, map, MAP_CHARS, 4);
+
+    print_channel(ch);
+    out("2 udp       datagrams %lu, other destination %lu, not rtp %lu\r\n", U(r.datagrams),
+        U(r.filtered), U(r.invalid));
+    out("3 rtp       packets %lu, bad size %lu, lost %lu, reordered %lu, late %lu\r\n",
+        U(s.stats.packets), U(s.stats.malformed), U(s.stats.lost), U(s.stats.reordered), U(s.stats.late));
+    out("4 buffer    samples %lu, margin %s [%s", U(s.stats.samples), fix(s.margin_f, 1).s,
+        fix(s.margin_lo, 1).s);
+    out("..%s], resyncs %lu (last: %s)\r\n", fix(s.margin_hi, 1).s, U(s.stats.resyncs),
+        jb_resync_name(s.resync_last));
+    out("            |%s| # audio  ~ concealed  . empty\r\n", map);
+    out("5 dac       concealed %lu samples in %lu gaps, tick overruns %lu, clock %s ppm\r\n",
+        U(s.stats.concealed), U(s.stats.gaps), U(s.stats.underruns), fix(s.ppm, 2).s);
 }
 
 /* Counters along the path of a sample, from the wire to the pin */
@@ -271,27 +320,12 @@ static void cmd_stats(EmbeddedCli *cli, char *args, void *ctx)
         memset(g_prof, 0, sizeof(g_prof));
         return;
     }
-    jb_snapshot_t s;
-    rtp_session_t r;
-    audio_get(&s, false);
-    rtp_session_get(&r);
     const eth_stats_t e = g_eth_stats;
-    char map[MAP_CHARS + 1u];
-    audio_ring_map(map, MAP_CHARS, 4);
-
     out("1 ethernet  rx %lu, errors %lu, starved %lu, irq %lu | tx %lu, dropped %lu\r\n", U(e.rx_frames),
         U(e.rx_errors), U(e.rx_starved), U(e.irqs), U(e.tx_frames), U(e.tx_dropped));
-    out("2 udp       datagrams %lu, other destination %lu, not rtp %lu\r\n", U(r.datagrams),
-        U(r.filtered), U(r.invalid));
-    out("3 rtp       packets %lu, bad size %lu, lost %lu, reordered %lu, late %lu\r\n",
-        U(s.stats.packets), U(s.stats.malformed), U(s.stats.lost), U(s.stats.reordered), U(s.stats.late));
-    out("4 buffer    samples %lu, margin %s [%s", U(s.stats.samples), fix(s.margin_f, 1).s,
-        fix(s.margin_lo, 1).s);
-    out("..%s], resyncs %lu (last: %s)\r\n", fix(s.margin_hi, 1).s, U(s.stats.resyncs),
-        jb_resync_name(s.resync_last));
-    out("            |%s| # audio  ~ concealed  . empty\r\n", map);
-    out("5 dac       concealed %lu samples in %lu gaps, tick overruns %lu, clock %s ppm\r\n",
-        U(s.stats.concealed), U(s.stats.gaps), U(s.stats.underruns), fix(s.ppm, 2).s);
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        print_stages(ch);
+    }
 }
 
 static void cmd_prof(EmbeddedCli *cli, char *args, void *ctx)
@@ -342,34 +376,46 @@ static void cmd_tasks(EmbeddedCli *cli, char *args, void *ctx)
 
 /* ----------------------------------------------------------------- watch */
 
-static void watch_print(void)
+static void watch_channel(uint32_t ch, const jb_snapshot_t *s)
 {
-    static uint32_t last_packets, last_us;
-    static jb_stats_t last;
-    jb_snapshot_t s;
+    static uint32_t  last_us[AUDIO_CHANNELS];
+    static jb_stats_t last[AUDIO_CHANNELS];
     char map[MAP_CHARS + 1u];
     char line[200];
 
-    audio_get(&s, true);
-    audio_ring_map(map, MAP_CHARS, 4);
+    audio_ring_map(ch, map, MAP_CHARS, 4);
     uint32_t now = micros();
-    float    us  = (float)(now - last_us) * (1.0f - clock_cal_ppm() * 1e-6f);
-    uint32_t pps = (uint32_t)((float)(s.stats.packets - last_packets) * 1e6f / us + 0.5f);
-    last_packets = s.stats.packets;
-    last_us = now;
+    float    us  = (float)(now - last_us[ch]) * (1.0f - clock_cal_ppm() * 1e-6f);
+    uint32_t pps = (uint32_t)((float)(s->stats.packets - last[ch].packets) * 1e6f / us + 0.5f);
+    const jb_stats_t l = s_watch_first ? s->stats : last[ch];
+    last[ch]    = s->stats;
+    last_us[ch] = now;
 
-    if (s_watch_lines++ % 20u == 0u) {
-        embeddedCliPrint(s_cli, " pkt/s  lat ms  margin us (min..max)    jit us      ppm   lost  late  conc rsync  buffer");
-        last = s.stats;
-    }
-    snprintf(line, sizeof(line), "%6lu %7s %7s (%5s..%5s) %9s %8s%c %5lu %5lu %5lu %5lu  |%s|", U(pps),
-             fix(s.active ? SAMPLES_TO_MS(s.latency) : 0.0f, 3).s, fix(SAMPLES_TO_US(s.margin_f), 0).s,
-             fix(SAMPLES_TO_US(s.margin_lo), 0).s, fix(SAMPLES_TO_US(s.margin_hi), 0).s,
-             fix(SAMPLES_TO_US(s.jitter), 1).s, fix(s.ppm, 2).s, s.tracking ? '*' : ' ',
-             U(s.stats.lost - last.lost), U(s.stats.late - last.late),
-             U(s.stats.concealed - last.concealed), U(s.stats.resyncs - last.resyncs), map);
-    last = s.stats;
+    snprintf(line, sizeof(line), "%2lu %6lu %7s %7s (%5s..%5s) %9s %8s%c %5lu %5lu %5lu %5lu  |%s|",
+             U(ch + 1u), U(pps), fix(s->active ? SAMPLES_TO_MS(s->latency) : 0.0f, 3).s,
+             fix(SAMPLES_TO_US(s->margin_f), 0).s, fix(SAMPLES_TO_US(s->margin_lo), 0).s,
+             fix(SAMPLES_TO_US(s->margin_hi), 0).s, fix(SAMPLES_TO_US(s->jitter), 1).s,
+             fix(s->ppm, 2).s, s->tracking ? '*' : ' ', U(s->stats.lost - l.lost),
+             U(s->stats.late - l.late), U(s->stats.concealed - l.concealed),
+             U(s->stats.resyncs - l.resyncs), map);
     embeddedCliPrint(s_cli, line);
+}
+
+static void watch_print(void)
+{
+    if (s_watch_lines++ % 20u == 0u) {
+        embeddedCliPrint(s_cli, "ch  pkt/s  lat ms  margin us (min..max)    jit us      ppm   lost  late  conc rsync  buffer");
+    }
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        jb_snapshot_t s;
+        rtp_session_t r;
+        audio_get(ch, &s, true);
+        rtp_session_get(ch, &r);
+        if (r.mode != RTP_OFF) {
+            watch_channel(ch, &s);
+        }
+    }
+    s_watch_first = false;
 }
 
 static void cmd_watch(EmbeddedCli *cli, char *args, void *ctx)
@@ -385,6 +431,7 @@ static void cmd_watch(EmbeddedCli *cli, char *args, void *ctx)
     }
     s_watch_ms = ms;
     s_watch_lines = 0;
+    s_watch_first = true;
     if (ms != 0u) {
         out("Ctrl-C or 'watch off' to stop\r\n");
     }
@@ -404,14 +451,14 @@ static float tdiv_span(int tdiv) /* samples in the window */
 }
 
 /* Returns the time base in use */
-static int scope_frame(int tdiv, bool ascii)
+static int scope_frame(uint32_t ch, int tdiv, bool ascii)
 {
     static int16_t samples[SCOPE_SAMPLES];
     static uint8_t concealed[SCOPE_SAMPLES];
     static char    row[SCOPE_ROW_SIZE];
     static const uint8_t scales[] = { 1, 2, 5, 10, 20, 50, 100 }; /* % of full scale */
 
-    if (!audio_capture(samples, concealed, SCOPE_SAMPLES)) {
+    if (!audio_capture(ch, samples, concealed, SCOPE_SAMPLES)) {
         out("capture overrun\x1b[K\r\n");
         return tdiv;
     }
@@ -435,6 +482,7 @@ static int scope_frame(int tdiv, bool ascii)
     }
     scope_draw(samples, concealed, SCOPE_SAMPLES, start, tdiv_span(tdiv), (float)scales[scale] * 327.68f);
 
+    out("channel %lu: ", U(ch + 1u));
     if (s.period > 0.0f) {
         out("%s Hz", fix((float)AUDIO_FS_HZ / s.period, 1).s);
     } else {
@@ -442,7 +490,7 @@ static int scope_frame(int tdiv, bool ascii)
     }
     out(", peak %s %%, ", fix((float)peak / 327.68f, 1).s);
     out("rms %s %% of full scale, after volume (%lu %%)\x1b[K\r\n", fix(s.rms / 327.68f, 1).s,
-        U(audio_get_volume()));
+        U(audio_get_volume(ch)));
     for (uint32_t r = 0; r < SCOPE_ROWS; r++) {
         if (r == 0u || r == SCOPE_ROWS - 1u) {
             out("%c%3u %% ", r == 0u ? '+' : '-', scales[scale]);
@@ -466,18 +514,21 @@ static void cmd_scope(EmbeddedCli *cli, char *args, void *ctx)
 {
     (void)cli; (void)ctx;
     bool ascii = false, once = false, hold = false;
-    for (uint16_t i = 1; i <= embeddedCliGetTokenCount(args); i++) {
+    uint16_t i;
+    int given = take_channel(args, &i);
+    uint32_t ch = given < 0 ? 0u : (uint32_t)given;
+    for (; i <= embeddedCliGetTokenCount(args); i++) {
         if (strcmp(arg(args, i), "ascii") == 0) {
             ascii = true;
         } else if (strcmp(arg(args, i), "once") == 0) {
             once = true;
         } else {
-            out("usage: scope [once] [ascii]\r\n");
+            out("usage: scope [1|2] [once] [ascii]\r\n");
             return;
         }
     }
     if (once) {
-        scope_frame(SCOPE_AUTO, ascii);
+        scope_frame(ch, SCOPE_AUTO, ascii);
         out("\r\n");
         return;
     }
@@ -487,8 +538,8 @@ static void cmd_scope(EmbeddedCli *cli, char *args, void *ctx)
     for (;;) {
         if (!hold) {
             out("\x1b[H");
-            used = scope_frame(wanted, ascii);
-            out("%s | +/- zoom, a auto, space hold, q quit\x1b[J", wanted == SCOPE_AUTO ? " (auto)" : "");
+            used = scope_frame(ch, wanted, ascii);
+            out("%s | 1/2 channel, +/- zoom, a auto, space hold, q quit\x1b[J", wanted == SCOPE_AUTO ? " (auto)" : "");
         }
         ulTaskNotifyTakeIndexed(0, pdTRUE, pdMS_TO_TICKS(100));
         char c;
@@ -498,6 +549,8 @@ static void cmd_scope(EmbeddedCli *cli, char *args, void *ctx)
                 return;
             } else if (c == ' ') {
                 hold = !hold;
+            } else if (c >= '1' && c < (char)('1' + AUDIO_CHANNELS)) {
+                ch = (uint32_t)(c - '1');
             } else if (c == 'a') {
                 wanted = SCOPE_AUTO;
             } else if (c == '+' && used > 0) {
@@ -543,31 +596,44 @@ static void cmd_net(EmbeddedCli *cli, char *args, void *ctx)
     out("usage: net [dhcp | static <ip> [mask] [gateway]]\r\n");
 }
 
+/* One channel, or all of them when the command gives none (-1) */
+static void print_channels(int given, void (*print)(uint32_t ch, const jb_snapshot_t *s))
+{
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        if (given < 0 || given == (int)ch) {
+            jb_snapshot_t s;
+            audio_get(ch, &s, false);
+            print_channel(ch);
+            print(ch, &s);
+        }
+    }
+}
+
 static void cmd_rtp(EmbeddedCli *cli, char *args, void *ctx)
 {
     (void)cli; (void)ctx;
-    const char *a = arg(args, 1);
-    uint16_t port;
+    uint16_t at, port;
+    int given = take_channel(args, &at);
+    uint32_t ch = given < 0 ? 0u : (uint32_t)given;
+    const char *a = arg(args, at);
     bool ok = true;
     if (*a == '\0') {
-        jb_snapshot_t s;
-        audio_get(&s, false);
-        print_rtp(&s);
+        print_channels(given, print_rtp);
         return;
     }
     if (strcmp(a, "off") == 0) {
-        rtp_session_stop();
-    } else if (strcmp(a, "unicast") == 0 && parse_port(arg(args, 2), &port)) {
-        ok = rtp_session_unicast(port);
-    } else if (strcmp(a, "multicast") == 0 && parse_port(arg(args, 3), &port)) {
+        rtp_session_stop(ch);
+    } else if (strcmp(a, "unicast") == 0 && parse_port(ch, arg(args, at + 1u), &port)) {
+        ok = rtp_session_unicast(ch, port);
+    } else if (strcmp(a, "multicast") == 0 && parse_port(ch, arg(args, at + 2u), &port)) {
         ip4_addr_t group;
-        if (!ip4addr_aton(arg(args, 2), &group) || !ip4_addr_ismulticast(&group)) {
+        if (!ip4addr_aton(arg(args, at + 1u), &group) || !ip4_addr_ismulticast(&group)) {
             out("the group must be in 224.0.0.0 .. 239.255.255.255\r\n");
             return;
         }
-        ok = rtp_session_multicast(&group, port);
+        ok = rtp_session_multicast(ch, &group, port);
     } else {
-        out("usage: rtp [off | unicast [port] | multicast <group> [port]]\r\n");
+        out("usage: rtp [1|2] [off | unicast [port] | multicast <group> [port]]\r\n");
     }
     if (!ok) {
         out("failed, see 'log'\r\n");
@@ -577,29 +643,33 @@ static void cmd_rtp(EmbeddedCli *cli, char *args, void *ctx)
 static void cmd_audio(EmbeddedCli *cli, char *args, void *ctx)
 {
     (void)cli; (void)ctx;
-    const char *a = arg(args, 1);
+    uint16_t at;
+    int given = take_channel(args, &at);
+    uint32_t ch = given < 0 ? 0u : (uint32_t)given;
+    const char *a = arg(args, at);
+    const char *value = arg(args, at + 1u);
     uint32_t v, m;
-    jb_snapshot_t s;
-    audio_get(&s, false);
 
     if (*a == '\0') {
-        print_audio(&s);
-    } else if (strcmp(a, "latency") == 0 && parse_u32(arg(args, 2), 8000u, &v) && v >= 250u) {
+        print_channels(given, print_audio);
+    } else if (strcmp(a, "latency") == 0 && parse_u32(value, 8000u, &v) && v >= 250u) {
+        jb_snapshot_t s;
+        audio_get(ch, &s, false);
         m = SAMPLES_TO_US(s.margin_min);
-        if (*arg(args, 3) != '\0' && !parse_u32(arg(args, 3), 4000u, &m)) {
+        if (*arg(args, at + 2u) != '\0' && !parse_u32(arg(args, at + 2u), 4000u, &m)) {
             out("invalid margin\r\n");
             return;
         }
-        audio_set_latency((v * (AUDIO_FS_HZ / 1000u) + 500u) / 1000u,
+        audio_set_latency(ch, (v * (AUDIO_FS_HZ / 1000u) + 500u) / 1000u,
                           (m * (AUDIO_FS_HZ / 1000u) + 500u) / 1000u);
-    } else if (strcmp(a, "volume") == 0 && parse_u32(arg(args, 2), 100u, &v)) {
-        audio_set_volume(v);
-    } else if (strcmp(a, "tone") == 0 && strcmp(arg(args, 2), "off") == 0) {
-        audio_set_tone(0);
-    } else if (strcmp(a, "tone") == 0 && parse_u32(arg(args, 2), AUDIO_FS_HZ / 2u, &v)) {
-        audio_set_tone(v);
+    } else if (strcmp(a, "volume") == 0 && parse_u32(value, 100u, &v)) {
+        audio_set_volume(ch, v);
+    } else if (strcmp(a, "tone") == 0 && strcmp(value, "off") == 0) {
+        audio_set_tone(ch, 0);
+    } else if (strcmp(a, "tone") == 0 && parse_u32(value, AUDIO_FS_HZ / 2u, &v)) {
+        audio_set_tone(ch, v);
     } else {
-        out("usage: audio [latency <us> [min margin us] | volume <0-100> | tone <Hz>|off]\r\n");
+        out("usage: audio [1|2] [latency <us> [min margin us] | volume <0-100> | tone <Hz>|off]\r\n");
     }
 }
 
@@ -616,16 +686,19 @@ static const CliCommandBinding s_commands[] = {
     { "stats", "Counters of each stage, from ethernet to DAC\r\n\tstats reset: clear them", true, NULL, cmd_stats },
     { "watch", "Live stream view\r\n\twatch [period ms] | off (or Ctrl-C)", true, NULL, cmd_watch },
     { "scope", "Oscilloscope view of the signal sent to the DAC\r\n"
-               "\tscope [ascii]: live, q or Ctrl-C to quit\r\n\tscope once [ascii]: one picture", true, NULL, cmd_scope },
+               "\tscope [1|2] [ascii]: live, q or Ctrl-C to quit\r\n\tscope [1|2] once [ascii]: one picture", true, NULL, cmd_scope },
     { "log", "Event history\r\n\tlog on|off: live display", true, NULL, cmd_log },
     { "prof", "Execution time of each stage", true, NULL, cmd_prof },
     { "tasks", "FreeRTOS tasks, CPU load and stacks", true, NULL, cmd_tasks },
     { "net", "Address configuration\r\n\tnet dhcp\r\n\tnet static <ip> [mask] [gateway]", true, NULL, cmd_net },
-    { "rtp", "Stream selection\r\n\trtp unicast [port]\r\n\trtp multicast <group> [port]\r\n\trtp off", true, NULL, cmd_rtp },
+    { "rtp", "Stream selection\r\n"
+             "\trtp [1|2] unicast [port]\r\n\trtp [1|2] multicast <group> [port]\r\n\trtp [1|2] off\r\n"
+             "\tSettings apply to channel 1 when no channel is given", true, NULL, cmd_rtp },
     { "audio", "Audio settings\r\n"
-               "\taudio latency <us> [min margin us]: packet + margin + DAC. The margin never goes\r\n"
+               "\taudio [1|2] latency <us> [min margin us]: packet + margin + DAC. The margin never goes\r\n"
                "\t  below its minimum, so 1 ms needs packets of 500 us or less\r\n"
-               "\taudio volume <0-100>\r\n\taudio tone <Hz>|off: test signal", true, NULL, cmd_audio },
+               "\taudio [1|2] volume <0-100>\r\n\taudio [1|2] tone <Hz>|off: test signal\r\n"
+               "\tSettings apply to channel 1 when no channel is given", true, NULL, cmd_audio },
     { "reboot", "Restart the board", true, NULL, cmd_reboot },
 };
 

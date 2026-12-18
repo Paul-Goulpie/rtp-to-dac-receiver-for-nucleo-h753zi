@@ -63,9 +63,12 @@ DEFS += -DCLOCK_SOURCE_HSI
 else ifneq ($(CLOCK),hse)
 $(error CLOCK must be hsi or hse)
 endif
-# Optional default stream, e.g. make GROUP=239.69.1.10
+# Optional default streams of channels 1 and 2, e.g. make GROUP=239.69.1.10 GROUP2=239.69.1.11
 ifneq ($(GROUP),)
 DEFS += -DRTP_DEFAULT_GROUP='"$(GROUP)"'
+endif
+ifneq ($(GROUP2),)
+DEFS += -DRTP_DEFAULT_GROUP2='"$(GROUP2)"'
 endif
 
 INC := -Iconfig -Isrc $(addprefix -I, $(wildcard src/*/))
@@ -191,7 +194,7 @@ emu: $(ELF)
 
 help:
 	@echo "make              build $(ELF)"
-	@echo "make GROUP=<ip>   build with a default multicast group"
+	@echo "make GROUP=<ip> GROUP2=<ip>  build with default multicast groups (channels 1, 2)"
 	@echo "make CLOCK=hse    run from the ST-LINK clock instead of the internal oscillator"
 	@echo "make flash        program and run"
 	@echo "make erase        mass erase"

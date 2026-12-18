@@ -2,10 +2,11 @@
 
 *[English version](README.md)*
 
-Restitue un flux audio RTP (L16, 48 kHz, mono) sur le DAC 12 bits interne d'un
-STM32H753, avec 1 ms de latence et sans PTP : la dérive d'horloge entre émetteur
-et récepteur est mesurée et compensée localement.
+Restitue deux flux audio RTP indépendants (L16, 48 kHz, mono) sur les deux canaux du
+DAC 12 bits interne d'un STM32H753, avec 1 ms de latence et sans PTP : la dérive
+d'horloge entre chaque émetteur et le récepteur est mesurée et compensée localement.
 
+- Deux canaux, chacun avec son flux, son horloge d'échantillonnage et ses réglages
 - Unicast ou **multicast** (IGMPv2), au choix à l'exécution
 - Horloge d'échantillonnage ajustée par un **sigma-delta sur la période du timer,
   à chaque échantillon, par DMA** : ni rééchantillonnage, ni interruption par
@@ -18,8 +19,8 @@ et récepteur est mesurée et compensée localement.
 - Makefile simple, OpenOCD et GDB
 
 > **État.** Testé sur une NUCLEO-H753ZI (révision V) avec un émetteur GStreamer en
-> liaison Ethernet directe : 1,00 ms, rien de perdu ni de masqué en 40 s de
-> multicast, environ 4 % de CPU. Le signal analogique sur PA4 n'a pas été mesuré.
+> liaison Ethernet directe : 1,00 ms sur les deux canaux, aucun paquet perdu, environ
+> 10 % de CPU avec deux flux. Les signaux analogiques n'ont pas été mesurés.
 > Détails et résultats : [Tests](docs/fr/tests.md).
 
 ## Démarrage rapide
@@ -35,10 +36,16 @@ make monitor        # shell de debug, PORT=/dev/ttyACM0 par défaut
 make debug          # programme, puis s'arrête dans main() sous GDB
 ```
 
-Câblage : câble Ethernet, câble USB sur le connecteur ST-LINK, et sortie audio
-sur **PA4** (CN7 broche 17, Arduino D24) avec la masse. Le signal est centré sur
-1,65 V : ajouter un condensateur série (10 µF) et une entrée d'amplificateur. Le
-DAC ne peut piloter ni casque ni haut-parleur.
+Câblage : câble Ethernet, câble USB sur le connecteur ST-LINK, et sorties audio avec
+la masse :
+
+| Canal | Broche | Connecteur | Flux par défaut |
+|-------|--------|------------|-----------------|
+| 1 | **PA4** | CN7 broche 17, D24 | unicast, port 5004 |
+| 2 | **PA5** | CN7 broche 10, D13 | unicast, port 5006 |
+
+Les signaux sont centrés sur 1,65 V : ajouter un condensateur série (10 µF) et une
+entrée d'amplificateur. Le DAC ne peut piloter ni casque ni haut-parleur.
 
 ## Envoyer un flux
 
@@ -58,7 +65,11 @@ En multicast, taper `rtp multicast 239.1.2.3 5004` dans le shell et émettre ver
   udpsink host=239.1.2.3 port=5004 auto-multicast=true ttl-mc=1
 ```
 
-Pour démarrer directement en multicast : `make GROUP=239.1.2.3 flash`.
+Pour le second canal, mettre son numéro en premier : `rtp 2 multicast 239.1.2.4 5004`.
+Les deux canaux peuvent utiliser le même port, et même jouer le même flux.
+
+Pour démarrer directement en multicast : `make GROUP=239.1.2.3 GROUP2=239.1.2.4 flash`
+(ports 5004 et 5006).
 
 ## À propos de la milliseconde
 

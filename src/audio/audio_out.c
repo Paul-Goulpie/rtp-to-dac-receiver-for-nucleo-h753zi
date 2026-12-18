@@ -13,15 +13,42 @@
 #define TICK          AUDIO_TICK_SAMPLES
 #define PATTERN_LEN   (2u * TICK)
 
-static uint16_t s_ring[JB_SIZE] DMA_SECTION;
-static uint16_t s_pattern[PATTERN_LEN] DMA_SECTION;
+/* Streams 0 to 3: one interrupt status register, at these bit positions */
+#define FLAG_SHIFT(stream) ((const uint8_t[]){ 0, 6, 16, 22 }[stream])
+#define FLAG_TC 0x20u
+#define FLAG_HT 0x10u
+#define FLAG_TE 0x08u
 
-static jb_t     s_jb;
-static uint32_t s_rd; /* absolute read position, extended from NDTR */
-static uint32_t s_volume = AUDIO_VOLUME;
+typedef struct {
+    TIM_TypeDef            *tim;
+    volatile uint32_t      *dhr;
+    DMA_Stream_TypeDef     *ring_dma;
+    DMA_Stream_TypeDef     *pattern_dma;
+    DMAMUX_Channel_TypeDef *ring_mux;
+    DMAMUX_Channel_TypeDef *pattern_mux;
+    uint32_t                ring_request;
+    uint32_t                pattern_request;
+} hw_t;
+
+static const hw_t s_hw[AUDIO_CHANNELS] = {
+    { TIM6, &DAC1->DHR12L1, DMA1_Stream0, DMA1_Stream1, DMAMUX1_Channel0, DMAMUX1_Channel1,
+      LL_DMAMUX1_REQ_DAC1_CH1, LL_DMAMUX1_REQ_TIM6_UP },
+    { TIM7, &DAC1->DHR12L2, DMA1_Stream2, DMA1_Stream3, DMAMUX1_Channel2, DMAMUX1_Channel3,
+      LL_DMAMUX1_REQ_DAC1_CH2, LL_DMAMUX1_REQ_TIM7_UP },
+};
+
+static uint16_t s_ring[AUDIO_CHANNELS][JB_SIZE] DMA_SECTION;
+static uint16_t s_pattern[AUDIO_CHANNELS][PATTERN_LEN] DMA_SECTION;
+
+static struct {
+    jb_t     jb;
+    uint32_t rd;       /* absolute read position, extended from NDTR */
+    uint32_t cal_seen; /* last clock measurement applied */
+    uint32_t volume;
+} s_ch[AUDIO_CHANNELS];
 
 /*
- * Mask the audio interrupt only. The kernel ones above IRQ_PRIO_AUDIO are
+ * Mask the audio interrupts of both channels. The kernel ones above IRQ_PRIO_AUDIO are
  * masked too, which also prevents preemption: the critical sections are a few
  * microseconds long.
  */
@@ -40,214 +67,261 @@ static inline void audio_unlock(uint32_t basepri)
 }
 
 /* Must run at least once per ring turn (21 ms), with the lock held. */
-static inline uint32_t read_position(void)
+static inline uint32_t read_position(uint32_t ch)
 {
-    uint32_t index = (JB_SIZE - DMA1_Stream0->NDTR) & JB_MASK;
-    s_rd += (index - s_rd) & JB_MASK;
-    return s_rd;
+    uint32_t index = (JB_SIZE - s_hw[ch].ring_dma->NDTR) & JB_MASK;
+    s_ch[ch].rd += (index - s_ch[ch].rd) & JB_MASK;
+    return s_ch[ch].rd;
 }
 
-static void fill_pattern(uint16_t *dst)
+static inline void fill_pattern(uint32_t ch, uint32_t half)
 {
+    uint16_t *dst = &s_pattern[ch][half * TICK];
     for (uint32_t i = 0; i < TICK; i++) {
-        dst[i] = (uint16_t)(jb_next_period(&s_jb) - 1u);
+        dst[i] = (uint16_t)(jb_next_period(&s_ch[ch].jb) - 1u);
     }
+}
+
+static void channel_init(uint32_t ch)
+{
+    const hw_t *hw = &s_hw[ch];
+
+    jb_init(&s_ch[ch].jb, s_ring[ch], AUDIO_FS_HZ, AUDIO_PERIOD_NOM, TICK);
+    jb_set_latency(&s_ch[ch].jb, AUDIO_LATENCY, AUDIO_MARGIN_MIN);
+    audio_set_volume(ch, AUDIO_VOLUME);
+    fill_pattern(ch, 0);
+    fill_pattern(ch, 1);
+
+    /* Sample timer. UG loads the first period; URS keeps it from raising UIF. */
+    hw->tim->CR1  = TIM_CR1_ARPE | TIM_CR1_URS;
+    hw->tim->PSC  = 0;
+    hw->tim->ARR  = AUDIO_PERIOD_NOM - 1u;
+    hw->tim->EGR  = TIM_EGR_UG;
+    hw->tim->CR2  = TIM_CR2_MMS_1; /* TRGO on update */
+    hw->tim->DIER = TIM_DIER_UDE;
+
+    /*
+     * The ring holds 16-bit offset binary; DHR12Lx keeps the 12 most
+     * significant bits, so no conversion is needed.
+     */
+    hw->ring_mux->CCR  = hw->ring_request;
+    hw->ring_dma->PAR  = (uint32_t)hw->dhr;
+    hw->ring_dma->M0AR = (uint32_t)s_ring[ch];
+    hw->ring_dma->NDTR = JB_SIZE;
+    hw->ring_dma->CR   = DMA_SxCR_PL | DMA_SxCR_MSIZE_0 | DMA_SxCR_PSIZE_0 |
+                         DMA_SxCR_MINC | DMA_SxCR_CIRC | DMA_SxCR_DIR_0 | DMA_SxCR_TEIE;
+
+    hw->pattern_mux->CCR  = hw->pattern_request;
+    hw->pattern_dma->PAR  = (uint32_t)&hw->tim->ARR;
+    hw->pattern_dma->M0AR = (uint32_t)s_pattern[ch];
+    hw->pattern_dma->NDTR = PATTERN_LEN;
+    hw->pattern_dma->CR   = DMA_SxCR_PL | DMA_SxCR_MSIZE_0 | DMA_SxCR_PSIZE_0 |
+                            DMA_SxCR_MINC | DMA_SxCR_CIRC | DMA_SxCR_DIR_0 |
+                            DMA_SxCR_HTIE | DMA_SxCR_TCIE | DMA_SxCR_TEIE;
+    *hw->dhr = JB_SILENCE;
 }
 
 void audio_init(void)
 {
+    static const IRQn_Type irqs[] = { DMA1_Stream0_IRQn, DMA1_Stream1_IRQn, DMA1_Stream2_IRQn,
+                                      DMA1_Stream3_IRQn, TIM6_DAC_IRQn };
+
     RCC->AHB1ENR |= RCC_AHB1ENR_DMA1EN;
-    RCC->APB1LENR |= RCC_APB1LENR_DAC12EN | RCC_APB1LENR_TIM6EN;
+    RCC->APB1LENR |= RCC_APB1LENR_DAC12EN | RCC_APB1LENR_TIM6EN | RCC_APB1LENR_TIM7EN;
     (void)RCC->APB1LENR;
 
-    jb_init(&s_jb, s_ring, AUDIO_FS_HZ, AUDIO_PERIOD_NOM, TICK);
-    jb_set_latency(&s_jb, AUDIO_LATENCY, AUDIO_MARGIN_MIN);
-    audio_set_volume(AUDIO_VOLUME);
-    fill_pattern(&s_pattern[0]);
-    fill_pattern(&s_pattern[TICK]);
+    /* PA4, PA5: analog, no pull */
+    GPIOA->MODER |= (3u << (4 * 2)) | (3u << (5 * 2));
+    GPIOA->PUPDR &= ~((3u << (4 * 2)) | (3u << (5 * 2)));
 
-    /* PA4: analog, no pull */
-    GPIOA->MODER |= 3u << (4 * 2);
-    GPIOA->PUPDR &= ~(3u << (4 * 2));
-
-    /* Sample timer. UG loads the first period; URS keeps it from raising UIF. */
-    TIM6->CR1  = TIM_CR1_ARPE | TIM_CR1_URS;
-    TIM6->PSC  = 0;
-    TIM6->ARR  = AUDIO_PERIOD_NOM - 1u;
-    TIM6->EGR  = TIM_EGR_UG;
-    TIM6->CR2  = TIM_CR2_MMS_1; /* TRGO on update */
-    TIM6->DIER = TIM_DIER_UDE;
-
-    /*
-     * The ring holds 16-bit offset binary; DHR12L1 keeps the 12 most
-     * significant bits, so no conversion is needed.
-     */
-    DMAMUX1_Channel0->CCR = LL_DMAMUX1_REQ_DAC1_CH1;
-    DMA1_Stream0->PAR  = (uint32_t)&DAC1->DHR12L1;
-    DMA1_Stream0->M0AR = (uint32_t)s_ring;
-    DMA1_Stream0->NDTR = JB_SIZE;
-    DMA1_Stream0->CR   = DMA_SxCR_PL | DMA_SxCR_MSIZE_0 | DMA_SxCR_PSIZE_0 |
-                         DMA_SxCR_MINC | DMA_SxCR_CIRC | DMA_SxCR_DIR_0 | DMA_SxCR_TEIE;
-
-    DMAMUX1_Channel1->CCR = LL_DMAMUX1_REQ_TIM6_UP;
-    DMA1_Stream1->PAR  = (uint32_t)&TIM6->ARR;
-    DMA1_Stream1->M0AR = (uint32_t)s_pattern;
-    DMA1_Stream1->NDTR = PATTERN_LEN;
-    DMA1_Stream1->CR   = DMA_SxCR_PL | DMA_SxCR_MSIZE_0 | DMA_SxCR_PSIZE_0 |
-                         DMA_SxCR_MINC | DMA_SxCR_CIRC | DMA_SxCR_DIR_0 |
-                         DMA_SxCR_HTIE | DMA_SxCR_TCIE | DMA_SxCR_TEIE;
+    DAC1->MCR = 0; /* pins with output buffers */
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        channel_init(ch);
+    }
     DMA1->LIFCR = 0x0F7D0F7Du;
-    DMA1_Stream0->CR |= DMA_SxCR_EN;
-    DMA1_Stream1->CR |= DMA_SxCR_EN;
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        s_hw[ch].ring_dma->CR |= DMA_SxCR_EN;
+        s_hw[ch].pattern_dma->CR |= DMA_SxCR_EN;
+    }
 
-    /* DAC channel 1: pin with output buffer, trigger 5 = TIM6 TRGO */
-    DAC1->MCR     = 0;
-    DAC1->DHR12L1 = JB_SILENCE;
-    DAC1->CR      = (5u << DAC_CR_TSEL1_Pos) | DAC_CR_TEN1 | DAC_CR_DMAEN1 | DAC_CR_DMAUDRIE1;
-    DAC1->CR     |= DAC_CR_EN1;
+    /* Triggers: 5 = TIM6 TRGO, 6 = TIM7 TRGO */
+    DAC1->CR  = (5u << DAC_CR_TSEL1_Pos) | DAC_CR_TEN1 | DAC_CR_DMAEN1 | DAC_CR_DMAUDRIE1 |
+                (6u << DAC_CR_TSEL2_Pos) | DAC_CR_TEN2 | DAC_CR_DMAEN2 | DAC_CR_DMAUDRIE2;
+    DAC1->CR |= DAC_CR_EN1 | DAC_CR_EN2;
     delay_us(10); /* buffer wake-up */
 
-    NVIC_SetPriority(DMA1_Stream0_IRQn, IRQ_PRIO_AUDIO);
-    NVIC_SetPriority(DMA1_Stream1_IRQn, IRQ_PRIO_AUDIO);
-    NVIC_SetPriority(TIM6_DAC_IRQn, IRQ_PRIO_AUDIO);
-    NVIC_EnableIRQ(DMA1_Stream0_IRQn);
-    NVIC_EnableIRQ(DMA1_Stream1_IRQn);
-    NVIC_EnableIRQ(TIM6_DAC_IRQn);
-
-    TIM6->CR1 |= TIM_CR1_CEN;
+    for (uint32_t i = 0; i < sizeof(irqs) / sizeof(irqs[0]); i++) {
+        NVIC_SetPriority(irqs[i], IRQ_PRIO_AUDIO);
+        NVIC_EnableIRQ(irqs[i]);
+    }
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        s_hw[ch].tim->CR1 |= TIM_CR1_CEN;
+    }
 }
 
-/* Control tick, every 12 samples */
-ITCM_CODE void DMA1_Stream1_IRQHandler(void)
+/* Read and clear the flags of one DMA1 stream */
+__attribute__((always_inline)) static inline uint32_t dma_flags(uint32_t stream)
+{
+    uint32_t flags = (DMA1->LISR >> FLAG_SHIFT(stream)) & 0x3Du;
+    DMA1->LIFCR = flags << FLAG_SHIFT(stream); /* same positions in LISR and LIFCR */
+    (void)DMA1->LISR;
+    return flags;
+}
+
+/*
+ * Control tick, every 12 samples. Inlined in each handler, so that the channel
+ * is a constant. The handlers have the same priority: they never nest.
+ */
+__attribute__((always_inline)) static inline void tick(uint32_t ch)
 {
     uint32_t t0    = cycles();
-    uint32_t flags = DMA1->LISR & (DMA_LISR_HTIF1 | DMA_LISR_TCIF1 | DMA_LISR_TEIF1);
-    DMA1->LIFCR = flags; /* same bit positions in LISR and LIFCR */
-    (void)DMA1->LISR;
+    uint32_t flags = dma_flags(2u * ch + 1u);
 
-    if (flags & DMA_LISR_TEIF1) {
-        ev_log(EV_AUDIO_DMA_ERR, flags, 0);
+    if (flags & FLAG_TE) {
+        ev_log_channel(EV_AUDIO_DMA_ERR, ch + 1u, flags, 0);
     }
-    if (jb_tick(&s_jb, read_position())) {
-        ev_log(EV_STREAM_TIMEOUT, 0, 0);
+    if (jb_tick(&s_ch[ch].jb, read_position(ch))) {
+        ev_log_channel(EV_STREAM_TIMEOUT, ch + 1u, 0, 0);
     }
     uint32_t ticks;
-    if (clock_cal_fetch(&ticks)) {
-        jb_set_period(&s_jb, (uint32_t)(((uint64_t)(AUDIO_PERIOD_NOM << 16) * ticks) /
-                                        CLOCK_CAL_NOMINAL));
+    if (clock_cal_fetch(&s_ch[ch].cal_seen, &ticks)) {
+        jb_set_period(&s_ch[ch].jb, (uint32_t)(((uint64_t)(AUDIO_PERIOD_NOM << 16) * ticks) /
+                                               CLOCK_CAL_NOMINAL));
     }
-    if (flags & DMA_LISR_HTIF1) {
-        fill_pattern(&s_pattern[0]);
+    if (flags & FLAG_HT) {
+        fill_pattern(ch, 0);
     }
-    if (flags & DMA_LISR_TCIF1) {
-        fill_pattern(&s_pattern[TICK]);
+    if (flags & FLAG_TC) {
+        fill_pattern(ch, 1);
     }
     prof_add(PROF_AUDIO_TICK, cycles() - t0);
 }
 
+ITCM_CODE void DMA1_Stream1_IRQHandler(void)
+{
+    tick(0);
+}
+
+ITCM_CODE void DMA1_Stream3_IRQHandler(void)
+{
+    tick(1);
+}
+
+/* The ring streams only raise errors */
 void DMA1_Stream0_IRQHandler(void)
 {
-    uint32_t flags = DMA1->LISR & DMA_LISR_TEIF0;
-    DMA1->LIFCR = flags;
-    ev_log(EV_AUDIO_DMA_ERR, flags, 0);
+    ev_log_channel(EV_AUDIO_DMA_ERR, 1, dma_flags(0), 0);
+}
+
+void DMA1_Stream2_IRQHandler(void)
+{
+    ev_log_channel(EV_AUDIO_DMA_ERR, 2, dma_flags(2), 0);
 }
 
 /* DAC DMA underrun: the request could not be served within one sample */
 void TIM6_DAC_IRQHandler(void)
 {
-    if (DAC1->SR & DAC_SR_DMAUDR1) {
-        DAC1->CR &= ~DAC_CR_DMAEN1;
-        DAC1->SR = DAC_SR_DMAUDR1;
-        DAC1->CR |= DAC_CR_DMAEN1;
-        ev_log(EV_AUDIO_DMA_ERR, 0, DAC_SR_DMAUDR1);
+    static const uint32_t underrun[] = { DAC_SR_DMAUDR1, DAC_SR_DMAUDR2 };
+    static const uint32_t enable[]   = { DAC_CR_DMAEN1, DAC_CR_DMAEN2 };
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        if (DAC1->SR & underrun[ch]) {
+            DAC1->CR &= ~enable[ch];
+            DAC1->SR = underrun[ch];
+            DAC1->CR |= enable[ch];
+            ev_log_channel(EV_AUDIO_DMA_ERR, ch + 1u, 0, underrun[ch]);
+        }
     }
 }
 
-void audio_rx(const rtp_packet_t *pkt)
+void audio_rx(uint32_t ch, const rtp_packet_t *pkt)
 {
+    jb_t    *jb  = &s_ch[ch].jb;
     uint32_t key = audio_lock();
 
     /* Coherent sample index and phase within the sample */
     uint32_t rd, cnt;
     do {
-        rd  = read_position();
-        cnt = TIM6->CNT;
-    } while (read_position() != rd);
+        rd  = read_position(ch);
+        cnt = s_hw[ch].tim->CNT;
+    } while (read_position(ch) != rd);
 
-    bool     was_active  = s_jb.active;
-    uint32_t was_resyncs = s_jb.stats.resyncs;
-    float    was_margin  = s_jb.margin_f;
-    jb_rx(&s_jb, pkt, rd, (float)cnt * (1.0f / (float)AUDIO_PERIOD_NOM));
-    bool        started = !was_active && s_jb.active;
-    bool        resync  = s_jb.stats.resyncs != was_resyncs;
-    jb_resync_t reason  = s_jb.resync_last;
-    uint32_t    len     = s_jb.packet_len;
+    bool     was_active  = jb->active;
+    uint32_t was_resyncs = jb->stats.resyncs;
+    float    was_margin  = jb->margin_f;
+    jb_rx(jb, pkt, rd, (float)cnt * (1.0f / (float)AUDIO_PERIOD_NOM));
+    bool        started = !was_active && s_ch[ch].jb.active;
+    bool        resync  = jb->stats.resyncs != was_resyncs;
+    jb_resync_t reason  = jb->resync_last;
+    uint32_t    len     = jb->packet_len;
 
     audio_unlock(key);
 
     if (started) {
-        ev_log(EV_STREAM_START, pkt->ssrc, len);
+        ev_log_channel(EV_STREAM_START, ch + 1u, pkt->ssrc, len);
     } else if (resync) {
-        ev_log(EV_RESYNC, (uint32_t)reason, (uint32_t)(int32_t)was_margin);
+        ev_log_channel(EV_RESYNC, ch + 1u, (uint32_t)reason, (uint32_t)(int32_t)was_margin);
     }
 }
 
-void audio_set_latency(uint32_t latency, uint32_t margin_min)
+void audio_set_latency(uint32_t ch, uint32_t latency, uint32_t margin_min)
 {
     uint32_t key = audio_lock();
-    jb_set_latency(&s_jb, latency, margin_min);
+    jb_set_latency(&s_ch[ch].jb, latency, margin_min);
     audio_unlock(key);
 }
 
-void audio_set_volume(uint32_t percent)
+void audio_set_volume(uint32_t ch, uint32_t percent)
 {
-    s_volume = percent > 100u ? 100u : percent;
-    s_jb.gain_q15 = (int32_t)(s_volume * 32767u / 100u);
+    s_ch[ch].volume = percent > 100u ? 100u : percent;
+    s_ch[ch].jb.gain_q15 = (int32_t)(s_ch[ch].volume * 32767u / 100u);
 }
 
-uint32_t audio_get_volume(void)
+uint32_t audio_get_volume(uint32_t ch)
 {
-    return s_volume;
+    return s_ch[ch].volume;
 }
 
-void audio_set_tone(uint32_t freq_hz)
+void audio_set_tone(uint32_t ch, uint32_t freq_hz)
 {
     uint32_t key = audio_lock();
-    jb_set_tone(&s_jb, freq_hz);
+    jb_set_tone(&s_ch[ch].jb, freq_hz);
     audio_unlock(key);
 }
 
-void audio_get(jb_snapshot_t *out, bool reset_extrema)
+void audio_get(uint32_t ch, jb_snapshot_t *out, bool reset_extrema)
 {
     uint32_t key = audio_lock();
-    jb_snapshot(&s_jb, out, reset_extrema);
+    jb_snapshot(&s_ch[ch].jb, out, reset_extrema);
     audio_unlock(key);
 }
 
 void audio_reset_stats(void)
 {
     uint32_t key = audio_lock();
-    jb_reset_stats(&s_jb);
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        jb_reset_stats(&s_ch[ch].jb);
+    }
     audio_unlock(key);
 }
 
-uint32_t audio_read_position(void)
+uint32_t audio_read_position(uint32_t ch)
 {
     uint32_t key = audio_lock();
-    uint32_t rd  = read_position();
+    uint32_t rd  = read_position(ch);
     audio_unlock(key);
     return rd;
 }
 
-bool audio_capture(int16_t *out, uint8_t *concealed, uint32_t n)
+bool audio_capture(uint32_t ch, int16_t *out, uint8_t *concealed, uint32_t n)
 {
-    uint32_t pos = audio_read_position();
+    uint32_t pos = audio_read_position(ch);
     for (uint32_t done = 0; done < n;) {
         vTaskDelay(pdMS_TO_TICKS(4)); /* 192 samples, the history holds 511 */
         uint32_t from = pos;
-        uint32_t got  = jb_history(&s_jb, audio_read_position(), &pos, out + done, concealed + done, n - done);
+        uint32_t got  = jb_history(&s_ch[ch].jb, audio_read_position(ch), &pos, out + done,
+                                   concealed + done, n - done);
         /* Not locked, so check afterwards that nothing was overwritten */
-        if (pos - got != from || audio_read_position() - from > JB_HISTORY) {
+        if (pos - got != from || audio_read_position(ch) - from > JB_HISTORY) {
             return false;
         }
         done += got;
@@ -255,14 +329,14 @@ bool audio_capture(int16_t *out, uint8_t *concealed, uint32_t n)
     return true;
 }
 
-void audio_ring_map(char *out, uint32_t len, uint32_t samples_per_char)
+void audio_ring_map(uint32_t ch, char *out, uint32_t len, uint32_t samples_per_char)
 {
     uint32_t key = audio_lock();
-    uint32_t pos = read_position() + JB_GUARD;
+    uint32_t pos = read_position(ch) + JB_GUARD;
     for (uint32_t c = 0; c < len; c++) {
         uint32_t real = 0, fill = 0;
         for (uint32_t i = 0; i < samples_per_char; i++, pos++) {
-            uint32_t kind = s_jb.cell[pos & JB_MASK] & 3u;
+            uint32_t kind = s_ch[ch].jb.cell[pos & JB_MASK] & 3u;
             real += kind == 1u;
             fill += kind == 2u;
         }

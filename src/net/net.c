@@ -276,11 +276,18 @@ static void netmgr_task(void *arg)
             link_update();
         }
 
-        jb_snapshot_t s;
-        audio_get(&s, false);
-        led_set(LED_GREEN, s.active);
-        led_set(LED_RED, s.stats.concealed > concealed);
-        concealed = s.stats.concealed;
+        /* LEDs: any channel */
+        bool     active = false;
+        uint32_t total  = 0;
+        for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+            jb_snapshot_t s;
+            audio_get(ch, &s, false);
+            active = active || s.active;
+            total += s.stats.concealed;
+        }
+        led_set(LED_GREEN, active);
+        led_set(LED_RED, total > concealed);
+        concealed = total;
 
         vTaskDelayUntil(&wake, NETMGR_PERIOD);
     }

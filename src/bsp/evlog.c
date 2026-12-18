@@ -10,11 +10,13 @@ prof_stat_t g_prof[PROF_COUNT];
 static ev_t s_ring[EV_COUNT];
 static volatile uint32_t s_head;
 
-void ev_log(ev_id_t id, uint32_t a, uint32_t b)
+void ev_log_channel(ev_id_t id, uint32_t channel, uint32_t a, uint32_t b)
 {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    s_ring[s_head % EV_COUNT] = (ev_t){ .time_us = micros(), .a = a, .b = b, .id = (uint8_t)id };
+    s_ring[s_head % EV_COUNT] = (ev_t){
+        .time_us = micros(), .a = a, .b = b, .id = (uint8_t)id, .channel = (uint8_t)channel,
+    };
     s_head++;
     __set_PRIMASK(primask);
 }

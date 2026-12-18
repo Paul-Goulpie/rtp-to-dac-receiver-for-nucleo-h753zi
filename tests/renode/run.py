@@ -3,8 +3,9 @@
 
 usage: run.py [--renode PATH] [--keep DIR] (or: make emu RENODE=PATH)
 
-An emulated sender streams a 1 kHz tone in RTP over the emulated Ethernet, with
-a clock 100 ppm faster than the board. The DAC output is recorded and checked.
+Two emulated senders stream 1 kHz and 2 kHz tones in RTP over the emulated
+Ethernet, on two groups and the same port. Their clocks are 100 ppm faster and
+60 ppm slower than the board. Both DAC outputs are recorded and checked.
 """
 import argparse
 import array
@@ -18,6 +19,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUP = '"01:00:5e:01:02:03" "239.1.2.3" 5004'
+GROUP2 = '"01:00:5e:01:02:04" "239.1.2.4" 5004'
 
 
 def cmd(line, run="0.06"):
@@ -29,15 +31,17 @@ def scenario(out):
          f"logFile @{out}/renode.log true",
          f"sysbus.usart3 CreateFileBackend @{out}/uart.txt true",
          'emulation RunFor "0.2"']
-    s += cmd("log off") + cmd("rtp multicast 239.1.2.3")
+    s += cmd("log off") + cmd("rtp multicast 239.1.2.3") + cmd("rtp 2 multicast 239.1.2.4 5004")
     s += ['echo "FRAMES"', "sysbus.sender Received"]
-    # 250 us packets, +100 ppm, no loss
-    s += [f"sysbus.sender Start {GROUP} 12 100 0", 'emulation RunFor "0.3"',
-          f'sysbus.dac Record "{out}/clean.raw"', 'emulation RunFor "0.5"',
-          "sysbus.dac StopRecording"]
+    # 250 us packets, no loss
+    s += [f"sysbus.sender Start {GROUP} 12 100 0", f"sysbus.sender2 Start {GROUP2} 12 -60 0",
+          'emulation RunFor "0.3"',
+          f'sysbus.dac Record 1 "{out}/clean1.raw"', f'sysbus.dac Record 2 "{out}/clean2.raw"', 'emulation RunFor "0.5"',
+          "sysbus.dac StopRecording",
+          'emulation RunFor "2"'] # clock acquisition
     s += cmd("stats") + cmd("status") + cmd("prof") + cmd("tasks")
-    s += cmd("scope once", "0.4")
-    # 1 packet lost out of 100
+    s += cmd("scope once", "0.4") + cmd("scope 2 once", "0.4")
+    # 1 packet lost out of 100 on channel 1 only
     s += ["sysbus.sender Stop", 'emulation RunFor "0.15"']
     s += cmd("stats reset")
     s += [f"sysbus.sender Start {GROUP} 12 100 100", 'emulation RunFor "0.3"']
@@ -50,51 +54,68 @@ def check(ok, text):
     return bool(ok)
 
 
+def tone(path, khz):
+    """Number of samples, amplitude of the tone, ratio to everything else in dB"""
+    raw = array.array("H")
+    with open(path, "rb") as f:
+        raw.frombytes(f.read())
+    pcm = [(v - 32768) / 32768 for v in raw]
+    n = len(pcm) // 48 * 48
+    cos = [math.cos(2 * math.pi * khz * i / 48) for i in range(48)]
+    sin = [math.sin(2 * math.pi * khz * i / 48) for i in range(48)]
+    a = 2 / n * sum(pcm[i] * cos[i % 48] for i in range(n))
+    b = 2 / n * sum(pcm[i] * sin[i % 48] for i in range(n))
+    dc = sum(pcm[:n]) / n
+    noise = sum((pcm[i] - dc - a * cos[i % 48] - b * sin[i % 48]) ** 2 for i in range(n)) / n
+    amp = math.hypot(a, b)
+    return n, amp, 10 * math.log10(amp * amp / 2 / max(noise, 1e-20))
+
+
 def analyse(out, console):
     results = []
     uart = open(f"{out}/uart.txt", errors="replace").read()
     uart = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", uart)
 
     frames = console.split("FRAMES", 1)[-1]
-    results.append(check("IGMP type 16 group 239.1.2.3" in frames, "IGMPv2 report sent for the group"))
+    results.append(check("IGMP type 16 group 239.1.2.3" in frames and "IGMP type 16 group 239.1.2.4" in frames,
+                         "IGMPv2 reports sent for both groups"))
     results.append(check("UDP to port 67" in frames, "DHCP discover sent"))
 
-    raw = array.array("H")
-    raw.frombytes(open(f"{out}/clean.raw", "rb").read())
-    pcm = [(v - 32768) / 32768 for v in raw]
-    n = len(pcm) // 48 * 48
-    w = [2 * math.pi * i / 48 for i in range(48)]
-    a = 2 / n * sum(pcm[i] * math.cos(w[i % 48]) for i in range(n))
-    b = 2 / n * sum(pcm[i] * math.sin(w[i % 48]) for i in range(n))
-    dc = sum(pcm[:n]) / n
-    noise = sum((pcm[i] - dc - a * math.cos(w[i % 48]) - b * math.sin(w[i % 48])) ** 2
-                for i in range(n)) / n
-    amp = math.hypot(a, b)
-    snr = 10 * math.log10(amp * amp / 2 / max(noise, 1e-20))
     want = 30000 / 32768 * 0.87
-    results.append(check(n > 20000, f"{n} samples converted by the DAC"))
-    results.append(check(abs(amp - want) < 0.005, f"1 kHz amplitude {amp:.3f} (expected {want:.3f})"))
-    results.append(check(snr > 68, f"SNR {snr:.1f} dB (12-bit limit: about 72 dB at this level)"))
+    for ch in (1, 2):
+        n, amp, snr = tone(f"{out}/clean{ch}.raw", ch)
+        results.append(check(n > 20000, f"channel {ch}: {n} samples converted by the DAC"))
+        results.append(check(abs(amp - want) < 0.005, f"channel {ch}: {ch} kHz amplitude {amp:.3f} (expected {want:.3f})"))
+        results.append(check(snr > 68, f"channel {ch}: SNR {snr:.1f} dB (12-bit limit: about 72 dB at this level)"))
 
     stats = re.findall(r"lost (\d+), reordered (\d+), late (\d+).*?concealed (\d+) samples in (\d+) gaps, "
                        r"tick overruns (\d+), clock (-?[\d.]+) ppm", uart, re.S)
-    results.append(check(len(stats) == 2, "both 'stats' reports received on the UART"))
-    if len(stats) == 2:
-        lost, _, late, conc, _, over, ppm = stats[0]
-        results.append(check((lost, late, conc, over) == ("0",) * 4, "clean stream: nothing lost, late or concealed"))
-        results.append(check(float(ppm) > 0, f"clock correction goes the right way ({ppm} ppm)"))
-        lost, _, late, conc, gaps, over, _ = map(float, stats[1])
+    results.append(check(len(stats) == 4, "both 'stats' reports received on the UART, two channels each"))
+    if len(stats) == 4:
+        for ch in (1, 2):
+            lost, _, late, conc, _, over, _ = stats[ch - 1]
+            results.append(check((lost, late, conc, over) == ("0",) * 4,
+                                 f"channel {ch}: clean stream, nothing lost, late or concealed"))
+        # The emulation adds about the same 35 ppm to both: compare them. The loops
+        # are still settling, hence the tolerance; tests/host checks the final value.
+        ppm = [float(stats[i][6]) for i in (0, 1)]
+        results.append(check(abs(ppm[0] - ppm[1] - 160) < 50,
+                             f"independent clocks: corrections {ppm[0]:.0f} and {ppm[1]:.0f} ppm (160 apart expected)"))
+        lost, _, late, conc, gaps, over, _ = map(float, stats[2])
         results.append(check(lost > 5 and abs(conc - 12 * lost) <= 24 and late == 0 and over == 0,
                              f"1 % loss: {lost:.0f} packets lost, {conc:.0f} samples concealed in {gaps:.0f} gaps"))
-    lat = re.search(r"([\d.]+) ms now", uart)
-    # Read less than one second after the start, while the clock loop absorbs
-    # 100 ppm: two samples of error are expected. tests/host checks the settled
+        lost, _, late, conc, _, over, _ = stats[3]
+        results.append(check((lost, late, conc, over) == ("0",) * 4, "losses of channel 1 do not touch channel 2"))
+    # Read less than three seconds after the start, while the clock loop absorbs the
+    # offset: two samples of error are expected. tests/host checks the settled
     # value.
-    results.append(check(lat and abs(float(lat.group(1)) - 1.0) < 0.08,
-                         f"latency {lat.group(1) if lat else '?'} ms during clock acquisition"))
-    scope = re.search(r"([\d.]+) Hz, peak ([\d.]+) %", uart)
-    results.append(check(scope and abs(float(scope.group(1)) - 1000) < 2 and abs(float(scope.group(2)) - 100 * want) < 1,
-                         f"scope measures {scope.group(0) if scope else 'nothing'}"))
+    for ch, lat in enumerate(re.findall(r"([\d.]+) ms now", uart) or ["0"], 1):
+        results.append(check(abs(float(lat) - 1.0) < 0.08, f"channel {ch}: latency {lat} ms during clock acquisition"))
+    for ch in (1, 2):
+        scope = re.search(rf"channel {ch}: ([\d.]+) Hz, peak ([\d.]+) %", uart)
+        results.append(check(scope and abs(float(scope.group(1)) - 1000 * ch) < 2 * ch
+                             and abs(float(scope.group(2)) - 100 * want) < 1,
+                             f"scope measures {scope.group(0) if scope else 'nothing'}"))
     results.append(check("too long" not in uart, "no packet length warning"))
     results.append(check("PANIC" not in uart and "FAULT" not in uart, "no panic, no fault"))
     return all(results)
@@ -113,7 +134,7 @@ def main():
     script = f"{out}/scenario.resc"
     with open(script, "w") as f:
         f.write(scenario(out))
-    for name in ("uart.txt", "renode.log", "clean.raw"):
+    for name in ("uart.txt", "renode.log", "clean1.raw", "clean2.raw"):
         if os.path.exists(f"{out}/{name}"):
             os.remove(f"{out}/{name}")
     p = subprocess.run([renode, "--console", "--disable-xwt", "--plain", "-e", f"include @{script}"],
@@ -121,7 +142,7 @@ def main():
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
     with open(f"{out}/console.txt", "w") as f:
         f.write(p.stdout)
-    if not os.path.exists(f"{out}/clean.raw"):
+    if not os.path.exists(f"{out}/clean2.raw"):
         sys.exit(p.stdout[-3000:] + "\nRenode did not run the scenario")
     ok = analyse(out, p.stdout)
     print(f"logs: {out}")

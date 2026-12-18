@@ -10,21 +10,26 @@ les flèches parcourent l'historique, `help <commande>` donne le détail.
 | `status` | réseau, flux, latence et horloge |
 | `stats` / `stats reset` | compteurs de chaque étape, d'Ethernet au DAC |
 | `watch [ms]` / `watch off` | une ligne par période, Ctrl-C arrête |
-| `scope` / `scope once` | vue oscilloscope, en direct / une seule image |
+| `scope [1\|2]` / `scope [1\|2] once` | vue oscilloscope, en direct / une seule image |
 | `log` / `log on` / `log off` | 64 derniers événements / affichage en direct |
 | `prof` | temps d'exécution de chaque étape |
 | `tasks` | charge CPU depuis l'appel précédent, piles libres |
-| `rtp unicast [port]` | écoute sur l'adresse de la carte |
-| `rtp multicast <groupe> [port]` | rejoint un groupe (IGMPv2) |
-| `rtp off` | arrête l'écoute |
+| `rtp [1\|2] unicast [port]` | écoute sur l'adresse de la carte |
+| `rtp [1\|2] multicast <groupe> [port]` | rejoint un groupe (IGMPv2) |
+| `rtp [1\|2] off` | arrête l'écoute |
 | `net dhcp` | adresse automatique |
 | `net static <ip> [masque] [passerelle]` | adresse fixe |
-| `audio latency <us> [marge min us]` | de 250 à 8000 µs |
-| `audio volume <0-100>` | 87 % par défaut, voir plus bas |
-| `audio tone <Hz>` / `audio tone off` | signal de test, sans réseau |
+| `audio [1\|2] latency <us> [marge min us]` | de 250 à 8000 µs |
+| `audio [1\|2] volume <0-100>` | 87 % par défaut, voir plus bas |
+| `audio [1\|2] tone <Hz>` / `... tone off` | signal de test, sans réseau |
 | `reboot` | redémarre |
 
-Port par défaut : 5004. Les réglages sont perdus au redémarrage.
+**Canaux.** `[1|2]` est le numéro de canal, facultatif : 1 pour PA4, 2 pour PA5. Sans
+lui, les réglages visent le canal 1, tandis que `rtp` et `audio` seuls affichent les
+deux. Exemple : `rtp 2 multicast 239.1.2.4 5004`.
+
+Ports par défaut : 5004 pour le canal 1, 5006 pour le canal 2. Les réglages sont perdus
+au redémarrage.
 
 Au-delà de 87 %, la sortie bufferisée du DAC s'approche à moins de 0,2 V de ses
 alimentations et distord les signaux à pleine échelle.
@@ -32,15 +37,18 @@ alimentations et distord les signaux à pleine échelle.
 ## Suivre un échantillon : `stats`
 
 ```
-1 ethernet  rx 3335, errors 0, starved 0, irq 3335 | tx 3, dropped 0
-2 udp       datagrams 3335, other destination 0, not rtp 0
-3 rtp       packets 3335, bad size 0, lost 0, reordered 0, late 0
-4 buffer    samples 40020, margin 37.3 [34.2..39.4], resyncs 0 (last: start)
-            |##########+.............| # audio  ~ concealed  . empty
-5 dac       concealed 0 samples in 0 gaps, tick overruns 0, clock 107.03 ppm
+1 ethernet  rx 324124, errors 0, starved 0, irq 324124 | tx 0, dropped 0
+--- channel 1, PA4
+2 udp       datagrams 162062, other destination 0, not rtp 0
+3 rtp       packets 162062, bad size 0, lost 0, reordered 0, late 0
+4 buffer    samples 1944744, margin 35.0 [17.0..37.7], resyncs 0 (last: start)
+            |##########..............| # audio  ~ concealed  . empty
+5 dac       concealed 0 samples in 0 gaps, tick overruns 0, clock -26.19 ppm
+--- channel 2, PA5
+...
 ```
 
-La première ligne qui n'avance plus indique où le flux est bloqué.
+Les lignes 2 à 5 sont répétées pour chaque canal. La première ligne qui n'avance plus indique où le flux est bloqué.
 
 | Symptôme | Cause probable |
 |----------|----------------|
@@ -56,7 +64,7 @@ La première ligne qui n'avance plus indique où le flux est bloqué.
 
 ## Vue en direct : `watch`
 
-Une ligne par période : paquets par seconde, latence, marge avec ses extrêmes sur
+Une ligne par période pour chaque canal qui n'est pas arrêté : canal, paquets par seconde, latence, marge avec ses extrêmes sur
 la période, gigue (RFC 3550), correction d'horloge (`*` une fois en mode suivi),
 puis les incréments des compteurs d'erreur et la jauge du buffer.
 
@@ -69,7 +77,7 @@ Dessine les échantillons tels qu'envoyés au DAC : après volume et masquage, t
 de test comprise. Capture sur la carte, flux de 440 Hz avec 3 % de paquets supprimés :
 
 ```
-440.0 Hz, peak 69.6 %, rms 47.5 % of full scale, after volume (87 %)
+channel 1: 440.0 Hz, peak 69.6 %, rms 47.5 % of full scale, after volume (87 %)
 +100 % .         .         .         .         .         .         .
 
        .   ⣀⡤⣄   .         .      ⣠⡤⣄.         .         ⣠⢤⣀       .
@@ -88,7 +96,7 @@ de test comprise. Capture sur la carte, flux de 440 Hz avec 3 % de paquets suppr
 
 -100 % .         .         .         .         .         .         .
 conceal      ~~~
-1.00 ms/div (auto) | +/- zoom, a auto, space hold, q quit
+1.00 ms/div (auto) | 1/2 channel, +/- zoom, a auto, space hold, q quit
 ```
 
 L'image commence sur un front montant, donc un signal périodique reste immobile. `~`
@@ -97,6 +105,7 @@ automatiques.
 
 | Touche | Effet |
 |--------|-------|
+| `1` / `2` | canal |
 | `+` / `-` | zoom, de 0,05 à 5 ms par division |
 | `a` | base de temps automatique |
 | espace | fige / reprend |

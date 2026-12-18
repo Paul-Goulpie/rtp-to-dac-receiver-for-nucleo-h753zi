@@ -12,6 +12,7 @@
 #define TIM_APB1_HZ         192000000u
 
 /* --- Audio --- */
+#define AUDIO_CHANNELS      2u /* DAC channels, one RTP stream each */
 #define AUDIO_FS_HZ         48000u
 #define AUDIO_PERIOD_NOM    (TIM_APB1_HZ / AUDIO_FS_HZ) /* 4000, exact */
 #define AUDIO_TICK_SAMPLES  12u                         /* 250 us control tick */
@@ -27,7 +28,7 @@
 #ifndef APP_HOSTNAME
 #define APP_HOSTNAME        "rtp-dac"
 #endif
-#define RTP_DEFAULT_PORT    5004u
+#define RTP_DEFAULT_PORT(ch) (5004u + 2u * (ch)) /* ch: 0, 1 */
 
 /* --- Debug console --- */
 #define CONSOLE_BAUD        115200u
