@@ -10,6 +10,7 @@ forces it. `make WEB=0` builds the firmware without it, and without TCP.
 |------|---------|
 | one card for each channel | state, sender, latency, margin, losses; stream, latency, volume and test tone settings |
 | signal | oscilloscope view of what is sent to the DAC, concealed samples in red |
+| PTP | [synchronization](ptp.md) state, master, offset; on/off and domain |
 | board | execution times, Ethernet counters, counter reset |
 
 Settings take effect at once and are lost at reset, as in the shell. The board address
@@ -27,6 +28,7 @@ and `reboot` are only available in the shell.
 | `GET /api/scope?ch=1&n=4096` | next `n` samples (4096 at most): 16-bit little endian, then one byte for each, 1 if concealed |
 | `POST /api/rtp` | `ch`, `mode` (`off`, `unicast`, `multicast`), `group`, `port` |
 | `POST /api/audio` | `ch`, and any of `volume` (%), `latency` (µs), `margin` (µs), `tone` (Hz, 0: off) |
+| `POST /api/ptp` | any of `on` (0, 1), `domain`, and `ts_offset` with `ch` |
 | `POST /api/stats/reset` | clear the counters |
 
 `POST` parameters are form encoded and need an `X-RTP-DAC` header. A refused setting

@@ -1,6 +1,7 @@
 #include "clock_cal.h"
 
 #include "board.h"
+#include "ptp_clock.h"
 
 #define ERROR_MAX (CLOCK_CAL_NOMINAL / 25u) /* 4 %: beyond, the LSE is suspect */
 
@@ -72,6 +73,9 @@ void TIM16_IRQHandler(void)
                 s_avg_q8 = s_windows == 0u ? err * 256 : s_avg_q8 + (err * 256 - s_avg_q8) / 64;
                 s_ticks  = sum;
                 s_windows++;
+#if PTP_ENABLED
+                ptp_clock_window(sum);
+#endif
             }
             sum   = 0;
             count = 0;

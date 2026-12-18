@@ -35,6 +35,17 @@ static inline fix_t fix(float v, unsigned decimals)
     return f;
 }
 
+typedef struct { char s[24]; } clkid_t;
+
+/* PTP clock identity, the usual way: 001122.fffe.334455 */
+static inline clkid_t clock_id_str(const uint8_t id[8])
+{
+    clkid_t t;
+    snprintf(t.s, sizeof(t.s), "%02x%02x%02x.%02x%02x.%02x%02x%02x", id[0], id[1], id[2], id[3],
+             id[4], id[5], id[6], id[7]);
+    return t;
+}
+
 typedef struct { char s[16]; } ipstr_t;
 
 static inline ipstr_t ip_str(uint32_t ip) /* network order */

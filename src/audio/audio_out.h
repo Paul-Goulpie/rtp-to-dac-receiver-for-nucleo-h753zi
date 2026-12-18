@@ -29,6 +29,12 @@ void audio_init(void);
 void audio_rx(uint32_t ch, const rtp_packet_t *pkt);
 
 void audio_set_latency(uint32_t ch, uint32_t latency, uint32_t margin_min); /* samples */
+/*
+ * RTP timestamp of the stream when the PTP time is 0 ("mediaclk:direct=" in its SDP
+ * description). Only used when the board is locked on a PTP master.
+ */
+void audio_set_media_offset(uint32_t ch, uint32_t offset);
+uint32_t audio_get_media_offset(uint32_t ch);
 void audio_set_volume(uint32_t ch, uint32_t percent);
 uint32_t audio_get_volume(uint32_t ch);
 void audio_set_tone(uint32_t ch, uint32_t freq_hz); /* 0: off */

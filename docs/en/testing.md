@@ -12,6 +12,10 @@ second.
 It also checks the `scope` drawing and the HTTP parser, the latter with 200,000
 damaged requests.
 
+The PTP slave is tested alone, against simulated masters: lock time, accuracy with jitter and
+outliers, choice of the master, losses, 300,000 damaged messages. The audio core is also run on a
+shared clock, where the latency must be exact.
+
 ## Emulated board: `make emu RENODE=<path>`
 
 Runs the real `.elf` in [Renode](https://renode.io) (tested with 1.17.1). Two
@@ -28,6 +32,12 @@ timing are not covered: the values printed by `prof` there are meaningless.
 Runs on a real board: settings, refused values, broken or abandoned requests, too many
 connections, then the effect of the requests on two streams. Takes about three minutes
 and puts the stream settings back. Results: [Web interface](web.md).
+
+## PTP: `sudo tests/board/ptp_test.py <address> --iface <PC interface>`
+
+The PC acts as a PTP master and sends two streams whose timestamps follow its time. Checks locking, alignment, loss and
+return of the master, time changes, unsuitable streams. Takes about two minutes and puts the settings back.
+Root is only used to open ports 319 and 320. `--packet 12 --latency 1000` tests 250 µs packets. Results: [PTP](ptp.md).
 
 ## Results on a board
 

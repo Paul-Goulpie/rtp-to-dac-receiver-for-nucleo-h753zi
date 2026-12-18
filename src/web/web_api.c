@@ -13,6 +13,7 @@
 #include "fmt.h"
 #include "net.h"
 #include "prof.h"
+#include "ptp.h"
 #include "rtp_session.h"
 
 #define U(x) ((unsigned long)(x))
@@ -72,7 +73,11 @@ static void put_channel(text_t *t, uint32_t ch)
         put(t, ",%s]", fix(SAMPLES_TO_US(s.margin_hi), 1).s);
         put(t, ",\"jitter_us\":%s", fix(SAMPLES_TO_US(s.jitter), 1).s);
         put(t, ",\"ppm\":%s", fix(s.ppm, 2).s);
+        put(t, ",\"ptp\":%u,\"ptp_seen\":%u", s.on_media, s.media_seen);
+        put(t, ",\"ptp_error_us\":%s", fix(SAMPLES_TO_US(s.phase), 1).s);
+        put(t, ",\"ptp_margin\":%ld", (long)s.media_lead); /* samples */
     }
+    put(t, ",\"ts_offset\":%lu", U(audio_get_media_offset(ch)));
     put(t, ",\"datagrams\":%lu,\"invalid\":%lu,\"filtered\":%lu", U(r.datagrams), U(r.invalid),
         U(r.filtered));
     put(t, ",\"packets\":%lu,\"malformed\":%lu,\"lost\":%lu,\"reordered\":%lu,\"late\":%lu",
@@ -81,6 +86,27 @@ static void put_channel(text_t *t, uint32_t ch)
     put(t, ",\"concealed\":%lu,\"gaps\":%lu,\"resyncs\":%lu,\"underruns\":%lu}",
         U(s.stats.concealed), U(s.stats.gaps), U(s.stats.resyncs), U(s.stats.underruns));
 }
+
+#if PTP_ENABLED
+static void put_ptp(text_t *t)
+{
+    ptp_status_t p;
+    ptp_get(&p);
+    put(t, ",\"ptp\":{\"on\":%u,\"domain\":%u,\"state\":\"%s\",\"locked\":%u", p.enabled, p.domain,
+        ptp_state_name(&p), p.locked);
+    if (p.has_master) {
+        put(t, ",\"master\":\"%s\",\"master_ip\":\"%s\"", clock_id_str(p.master).s,
+            ip_str(p.master_ip).s);
+        put(t, ",\"grandmaster\":\"%s\"", clock_id_str(p.grandmaster).s);
+        put(t, ",\"offset_us\":%s", fix(p.offset_ns / 1e3f, 2).s);
+        put(t, ",\"noise_us\":%s", fix(p.noise_ns / 1e3f, 2).s);
+        put(t, ",\"delay_us\":%s", fix(p.delay_ns / 1e3f, 2).s);
+        put(t, ",\"ppm\":%s", fix(p.ppb / 1e3f, 3).s);
+    }
+    put(t, ",\"syncs\":%lu,\"spikes\":%lu,\"steps\":%lu}", U(p.stats.syncs), U(p.stats.spikes),
+        U(p.stats.steps));
+}
+#endif
 
 static void get_state(uint8_t *buf, web_response_t *rsp)
 {
@@ -110,7 +136,11 @@ static void get_state(uint8_t *buf, web_response_t *rsp)
         put(&t, "%s\"%s\":[%s", i ? "," : "", stages[i], fix((float)p.avg_q4 / 16.0f * us, 2).s);
         put(&t, ",%s]", fix((float)p.max * us, 2).s);
     }
-    put(&t, "},\"ch\":[");
+    put(&t, "}");
+#if PTP_ENABLED
+    put_ptp(&t);
+#endif
+    put(&t, ",\"ch\":[");
     for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
         put(&t, "%s", ch ? "," : "");
         put_channel(&t, ch);
@@ -250,11 +280,46 @@ static const char *set_audio(const params_t *p)
     return NULL;
 }
 
+#if PTP_ENABLED
+static const char *set_ptp(const params_t *p)
+{
+    uint32_t ch, on, domain, offset;
+    int has_on     = param_u32(p, "on", 0, 1, &on);
+    int has_domain = param_u32(p, "domain", 0, 127, &domain);
+    int has_offset = param_u32(p, "ts_offset", 0, 0xFFFFFFFFu, &offset);
+    if (has_on < 0) {
+        return "on: 0 or 1";
+    }
+    if (has_domain < 0) {
+        return "domain: 0 to 127";
+    }
+    if (has_offset < 0) {
+        return "timestamp offset: 0 to 4294967295";
+    }
+    if (has_offset && !param_channel(p, &ch)) {
+        return "invalid channel";
+    }
+    if (has_offset) {
+        audio_set_media_offset(ch, offset);
+    }
+    if (has_domain) {
+        ptp_set_domain((uint8_t)domain);
+    }
+    if (has_on && !ptp_enable(on != 0u)) {
+        return "refused by the network stack";
+    }
+    return NULL;
+}
+#endif
+
 static const char *reset_stats(const params_t *p)
 {
     (void)p;
     audio_reset_stats();
     rtp_session_reset_counters();
+#if PTP_ENABLED
+    ptp_reset_stats();
+#endif
     memset(&g_eth_stats, 0, sizeof(g_eth_stats));
     memset(g_prof, 0, sizeof(g_prof));
     return NULL;
@@ -270,6 +335,9 @@ void web_api_handle(const http_request_t *req, uint8_t *buf, web_response_t *rsp
     } posts[] = {
         { "/api/rtp", set_rtp },
         { "/api/audio", set_audio },
+#if PTP_ENABLED
+        { "/api/ptp", set_ptp },
+#endif
         { "/api/stats/reset", reset_stats },
     };
 

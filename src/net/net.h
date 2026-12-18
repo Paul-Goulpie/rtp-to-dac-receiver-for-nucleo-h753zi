@@ -24,4 +24,7 @@ bool net_is_dhcp(void);
 /* Cycle counter when the current frame started to be processed. */
 uint32_t net_frame_start(void);
 
+/* Reception date of the current frame in PTP time, false if the MAC gave none. */
+bool net_frame_timestamp(int64_t *ns);
+
 #endif

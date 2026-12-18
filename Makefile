@@ -38,6 +38,18 @@ else ifneq ($(WEB),1)
 $(error WEB must be 0 or 1)
 endif
 
+# PTP slave: PTP=0 builds without it, PTP_START=1 starts it at power-up
+PTP ?= 1
+PTP_START ?= 0
+ifeq ($(PTP),0)
+APP_SRC := $(filter-out src/ptp/%,$(APP_SRC))
+else ifneq ($(PTP),1)
+$(error PTP must be 0 or 1)
+endif
+ifeq ($(filter 0 1,$(PTP_START)),)
+$(error PTP_START must be 0 or 1)
+endif
+
 VENDOR_SRC := \
 	$(CMSIS_DEV)/Source/Templates/system_stm32h7xx.c \
 	$(RTOS)/tasks.c $(RTOS)/queue.c $(RTOS)/list.c \
@@ -62,7 +74,8 @@ OBJ        := $(APP_OBJ) $(VENDOR_OBJ)
 
 CPU := -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard
 
-DEFS := -DSTM32H753xx -DUSE_PWR_LDO_SUPPLY -DWEB_ENABLED=$(WEB)
+DEFS := -DSTM32H753xx -DUSE_PWR_LDO_SUPPLY -DWEB_ENABLED=$(WEB) \
+	-DPTP_ENABLED=$(PTP) -DPTP_START=$(PTP_START)
 # PLL source: hsi (internal oscillator) or hse (ST-LINK clock)
 CLOCK ?= hsi
 ifeq ($(CLOCK),hsi)
@@ -213,11 +226,16 @@ $(BUILD)/test_http: tests/host/test_http.c src/web/http_parse.c src/web/http_par
 	@mkdir -p $(@D)
 	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/web $(filter %.c,$^) -o $@
 
-test: $(BUILD)/test_audio_480 $(BUILD)/test_audio_384 $(BUILD)/test_scope $(BUILD)/test_http
+$(BUILD)/test_ptp: tests/host/test_ptp.c src/ptp/ptp_core.c src/ptp/ptp_core.h
+	@mkdir -p $(@D)
+	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/ptp $(filter %.c,$^) -lm -o $@
+
+test: $(BUILD)/test_audio_480 $(BUILD)/test_audio_384 $(BUILD)/test_scope $(BUILD)/test_http $(BUILD)/test_ptp
 	./$(BUILD)/test_audio_480
 	./$(BUILD)/test_audio_384
 	./$(BUILD)/test_scope
 	./$(BUILD)/test_http
+	./$(BUILD)/test_ptp
 
 # Whole firmware on an emulated board (https://renode.io)
 emu: $(ELF)
@@ -232,6 +250,8 @@ help:
 	@echo "make CLOCK=hse    run from the ST-LINK clock instead of the internal oscillator"
 	@echo "make CPU_MHZ=384  run at 384 MHz instead of 480 (silicon revision Y)"
 	@echo "make WEB=0        build without the web interface"
+	@echo "make PTP=0        build without the PTP slave"
+	@echo "make PTP_START=1  start the PTP slave at power-up (default: 'ptp on' in the shell)"
 	@echo "make flash        program and run"
 	@echo "make erase        mass erase"
 	@echo "make reset        reset the board"
@@ -239,7 +259,7 @@ help:
 	@echo "make attach       attach GDB to the running firmware"
 	@echo "make openocd      OpenOCD server alone (GDB on port 3333)"
 	@echo "make monitor      debug shell, 115200 baud (PORT=$(PORT))"
-	@echo "make test         host tests: audio core, scope, HTTP parser"
+	@echo "make test         host tests: audio core, scope, HTTP parser, PTP"
 	@echo "make emu          end-to-end test in Renode (RENODE=<path>)"
 	@echo "make submodules   fetch the dependencies"
 	@echo "make clean"

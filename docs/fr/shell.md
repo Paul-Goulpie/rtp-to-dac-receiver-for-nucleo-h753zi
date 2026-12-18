@@ -22,6 +22,9 @@ les flèches parcourent l'historique, `help <commande>` donne le détail.
 | `audio [1\|2] latency <us> [marge min us]` | de 250 à 8000 µs |
 | `audio [1\|2] volume <0-100>` | 87 % par défaut, voir plus bas |
 | `audio [1\|2] tone <Hz>` / `... tone off` | signal de test, sans réseau |
+| `ptp` / `ptp on` / `ptp off` | [esclave PTP](ptp.md) : état / marche / arrêt |
+| `ptp domain <0-127>` | domaine PTP, 0 par défaut |
+| `ptp [1\|2] offset <timestamp>` | valeur `mediaclk:direct=` du flux |
 | `reboot` | redémarre |
 
 **Canaux.** `[1|2]` est le numéro de canal, facultatif : 1 pour PA4, 2 pour PA5. Sans

@@ -57,7 +57,7 @@ aligné à gauche garde les 12 bits de poids fort : aucune conversion à faire.
 |-------|----------|------|
 | `eth_rx` | 6 | réception, lwIP, jitter buffer |
 | `tcpip` | 5 | temporisations lwIP (DHCP, ARP, IGMP, TCP) |
-| `netmgr` | 2 | lecture du PHY toutes les 100 ms, LED |
+| `netmgr` | 2 | lecture du PHY toutes les 100 ms, LED, demandes de délai et temporisations PTP |
 | `shell` | 1 | shell de debug |
 | `web` | 1 | [interface web](web.md) : requêtes et réponses |
 
@@ -76,7 +76,7 @@ canal ne touche pas l'autre.
 souvent tous le port 5004. Il y a un socket par port utilisé, et le callback RTP donne
 le paquet à chaque canal dont l'adresse correspond.
 
-**Alignement.** Les canaux ne sont pas verrouillés l'un à l'autre. Avec le même flux sur
+**Alignement.** Sans [PTP](ptp.md), les canaux ne sont pas verrouillés l'un à l'autre. Avec le même flux sur
 les deux, l'écart entre leurs latences est resté sous 1 µs sur la carte ; avec deux flux
 du même PC, sous 4 µs. Cela convient à deux sorties mono ou à une stéréo ordinaire, mais
 une perte ou une resync sur un canal n'est pas reproduite sur l'autre. Une paire stéréo
@@ -180,6 +180,7 @@ La base de temps n'est déplacée (« resync ») que dans ces cas :
 | `late` | tous les paquets en retard depuis plus de 10 ms |
 | `level` | marge filtrée à 64 échantillons de la cible, ou sous 2 échantillons |
 | `config` | latence ou taille de paquet modifiée |
+| `media` | le flux passe à l'[heure PTP](ptp.md), ou cette heure a été réglée de nouveau |
 
 Une resync conserve l'intégrateur du PI, contrairement au prototype : il contient
 l'écart de fréquence des quartz, qui n'a pas changé.
@@ -205,9 +206,11 @@ et l'interface web.
 - Deux flux, L16 mono 48 kHz uniquement. Le payload type est affiché, pas vérifié.
 - Paquets de 240 échantillons au plus (5 ms), latence de 400 échantillons au plus
   (8,3 ms).
-- 3 adresses multicast dans le filtre du MAC : IGMP et une par canal.
+- 3 adresses multicast exactes dans le filtre du MAC, normalement IGMP et une par canal. Les
+  autres (PTP) passent par sa table de hachage : quelques groupes étrangers peuvent donc
+  atteindre lwIP, qui les écarte.
 - Pas de fragments IP (donc pas de `ping` de plus de 1472 octets).
 - La configuration n'est pas sauvegardée : valeurs par défaut dans
   `src/app_config.h`.
-- Plusieurs récepteurs sur le même flux ne sont pas alignés en phase : cela demande
-  PTP.
+- Plusieurs récepteurs sur le même flux ne sont alignés en phase qu'avec le
+  [PTP](ptp.md).

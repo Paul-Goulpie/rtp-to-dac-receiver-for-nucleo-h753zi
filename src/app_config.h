@@ -42,6 +42,14 @@
 #endif
 #define WEB_PORT            80u
 
+/* --- PTP slave (make PTP=0 removes it, make PTP_START=1 starts it at power-up) --- */
+#ifndef PTP_ENABLED
+#define PTP_ENABLED         1
+#endif
+#ifndef PTP_START
+#define PTP_START           0
+#endif
+
 /* --- Debug console --- */
 #define CONSOLE_BAUD        115200u
 

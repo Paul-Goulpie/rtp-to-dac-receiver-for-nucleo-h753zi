@@ -12,6 +12,10 @@ environ une seconde.
 Vérifie aussi le tracé de `scope` et l'analyse des requêtes HTTP, cette dernière avec
 200 000 requêtes abîmées.
 
+L'esclave PTP est testé seul, face à des maîtres simulés : temps d'accrochage, précision
+avec gigue et mesures aberrantes, choix du maître, pertes, 300 000 messages abîmés. Le cœur
+audio est aussi exécuté sur une horloge partagée, où la latence doit être exacte.
+
 ## Carte émulée : `make emu RENODE=<chemin>`
 
 Exécute le vrai `.elf` dans [Renode](https://renode.io) (testé avec la 1.17.1). Deux
@@ -29,6 +33,14 @@ sens.
 S'exécute sur une vraie carte : réglages, valeurs refusées, requêtes cassées ou
 abandonnées, connexions trop nombreuses, puis effet des requêtes sur deux flux. Dure
 environ trois minutes et remet les réglages des flux. Résultats : [Interface web](web.md).
+
+## PTP : `sudo tests/board/ptp_test.py <adresse> --iface <interface du PC>`
+
+Le PC joue le rôle de maître PTP et émet deux flux dont les timestamps suivent son heure.
+Vérifie l'accrochage, l'alignement, la perte et le retour du maître, les changements d'heure
+et les flux inadaptés. Dure environ deux minutes et remet les réglages. Les droits root ne
+servent qu'à ouvrir les ports 319 et 320. `--packet 12 --latency 1000` teste des paquets de
+250 µs. Résultats : [PTP](ptp.md).
 
 ## Résultats sur carte
 

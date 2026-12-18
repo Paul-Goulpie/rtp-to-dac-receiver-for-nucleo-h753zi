@@ -18,6 +18,7 @@
 #include "clock_cal.h"
 #include "evlog.h"
 #include "prof.h"
+#include "ptp.h"
 #include "rtp_session.h"
 
 #define RX_BUFFERS     (ETH_RX_DESC + 8u)
@@ -108,6 +109,11 @@ static void eth_rx_isr(void)
 uint32_t net_frame_start(void)
 {
     return s_frame_start;
+}
+
+bool net_frame_timestamp(int64_t *ns)
+{
+    return eth_rx_timestamp(ns); /* lwIP runs before the next eth_rx_get() */
 }
 
 /*
@@ -275,6 +281,9 @@ static void netmgr_task(void *arg)
         clock_update();
         if (eth_ok) {
             link_update();
+#if PTP_ENABLED
+            ptp_poll();
+#endif
         }
 
         /* LEDs: any channel */

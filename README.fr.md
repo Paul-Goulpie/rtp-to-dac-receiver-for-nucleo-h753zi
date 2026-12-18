@@ -3,7 +3,7 @@
 *[English version](README.md)*
 
 Restitue deux flux audio RTP indépendants (L16, 48 kHz, mono) sur les deux canaux du
-DAC 12 bits interne d'un STM32H753, avec 1 ms de latence et sans PTP : la dérive
+DAC 12 bits interne d'un STM32H753, avec 1 ms de latence. Le PTP n'est pas nécessaire : la dérive
 d'horloge entre chaque émetteur et le récepteur est mesurée et compensée localement.
 
 - Deux canaux, chacun avec son flux, son horloge d'échantillonnage et ses réglages
@@ -17,6 +17,8 @@ d'horloge entre chaque émetteur et le récepteur est mesurée et compensée loc
 - Réception zéro copie, du tampon DMA Ethernet au ring audio
 - Shell de debug sur le port série de la ST-LINK (115200 bauds)
 - **Page web** avec état, oscilloscope et réglages
+- **Esclave PTP optionnel**, activable à l'exécution, pour aligner plusieurs récepteurs
+  (timestamps AES67)
 - FreeRTOS, lwIP, registres CMSIS. Ni projet CubeMX, ni HAL
 - Makefile simple, OpenOCD et GDB
 
@@ -85,6 +87,13 @@ Ouvrir `http://<adresse de la carte>/` pour suivre les deux canaux et changer le
 réglages. Il n'y a pas de mot de passe : à utiliser sur un réseau de confiance, sinon
 compiler sans elle (`make WEB=0`). Détails : [Interface web](docs/fr/web.md).
 
+## PTP (optionnel)
+
+`ptp on` dans le shell, ou la page web, fait suivre un maître PTP à la carte. Un flux dont
+les timestamps suivent la même heure est alors joué à « timestamp + latence », à l'identique
+sur tous les récepteurs. Les autres flux gardent leur horloge retrouvée. `make PTP=0`
+compile sans lui. Détails : [Synchronisation PTP](docs/fr/ptp.md).
+
 ## À propos de la milliseconde
 
 La latence est comptée de la capture d'un échantillon à sa sortie sur le DAC,
@@ -111,6 +120,7 @@ gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
 | Conception : chemin des données, DMA, récupération d'horloge, mémoire | [architecture](docs/fr/architecture.md) | [architecture](docs/en/architecture.md) |
 | Commandes du shell, comment les lire | [shell](docs/fr/shell.md) | [shell](docs/en/shell.md) |
 | Interface web, API HTTP, effet sur l'audio | [web](docs/fr/web.md) | [web](docs/en/web.md) |
+| Synchronisation PTP : usage, conditions, résultats | [ptp](docs/fr/ptp.md) | [ptp](docs/en/ptp.md) |
 | Tests, premier démarrage, débogage | [tests](docs/fr/tests.md) | [testing](docs/en/testing.md) |
 
 ## Organisation
@@ -119,9 +129,10 @@ gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
     src/net      pilote Ethernet, liaison lwIP, session RTP
     src/shell    console UART, commandes
     src/web      serveur web, API et page
+    src/ptp      esclave PTP (cœur portable), compteur de temps du MAC
     src/bsp      horloges, MPU, journal d'événements, profilage, rapport de faute
     config       configuration de FreeRTOS et lwIP
-    tests        simulation sur PC, test de bout en bout sous Renode, test web sur carte
+    tests        simulation sur PC, test de bout en bout sous Renode, tests web et PTP sur carte
     third_party  sous-modules git
 
 Dépendances (sous-modules) : STM32CubeH7 v1.13.1 (seulement les en-têtes du

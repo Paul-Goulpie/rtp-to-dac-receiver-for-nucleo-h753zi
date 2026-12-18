@@ -10,6 +10,7 @@ shell. La page est en français ou en anglais selon le navigateur ; `?lang=fr` o
 |--------|---------|
 | une carte par canal | état, émetteur, latence, marge, pertes ; réglages du flux, de la latence, du volume et de la tonalité de test |
 | signal | oscilloscope du signal envoyé au DAC, échantillons masqués en rouge |
+| PTP | état de la [synchronisation](ptp.md), maître, écart ; marche/arrêt et domaine |
 | carte | temps d'exécution, compteurs Ethernet, remise à zéro |
 
 Les réglages s'appliquent aussitôt et sont perdus au reset, comme dans le shell.
@@ -28,6 +29,7 @@ L'adresse de la carte et `reboot` ne sont accessibles que dans le shell.
 | `GET /api/scope?ch=1&n=4096` | les `n` prochains échantillons (4096 au plus) : 16 bits little endian, puis un octet pour chacun, 1 s'il est masqué |
 | `POST /api/rtp` | `ch`, `mode` (`off`, `unicast`, `multicast`), `group`, `port` |
 | `POST /api/audio` | `ch`, et au choix `volume` (%), `latency` (µs), `margin` (µs), `tone` (Hz, 0 : arrêt) |
+| `POST /api/ptp` | au choix `on` (0, 1), `domain`, et `ts_offset` avec `ch` |
 | `POST /api/stats/reset` | remet les compteurs à zéro |
 
 Les paramètres des `POST` sont encodés comme un formulaire et demandent un en-tête

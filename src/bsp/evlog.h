@@ -22,6 +22,14 @@ typedef enum {
     EV_RESYNC,         /* a: reason, b: margin before, samples */
     EV_AUDIO_DMA_ERR,  /* a: LISR */
     EV_ETH_DMA_ERR,    /* a: DMACSR */
+    EV_PTP_ON,         /* a: domain */
+    EV_PTP_OFF,
+    EV_PTP_MASTER,     /* a, b: clock identity */
+    EV_PTP_NO_MASTER,
+    EV_PTP_LOCKED,     /* a: crystal correction, ppm, b: path delay, ns */
+    EV_PTP_UNLOCKED,
+    EV_CLOCK_PTP,      /* the channel follows the PTP time */
+    EV_CLOCK_ADAPTIVE, /* the channel follows its sender again */
 } ev_id_t;
 
 typedef struct {

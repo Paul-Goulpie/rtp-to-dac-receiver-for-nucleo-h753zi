@@ -25,6 +25,8 @@
 #define JB_MAX_PACKET    240u           /* 5 ms at 48 kHz */
 #define JB_GUARD         2u  /* cells the DMA may be fetching right now */
 #define JB_PIPELINE      1u  /* DAC holding register, in samples */
+#define JB_OUT_DELAY     2u  /* position fetched next -> output: rest of the current
+                                period, then the holding register */
 #define JB_RAMP          32u /* fade-in length after a gap, in samples */
 #define JB_LATENCY_MAX   400u
 #define JB_SILENCE       0x8000u /* offset binary mid-scale */
@@ -37,7 +39,19 @@ typedef enum {
     JB_RESYNC_LATE,    /* packets keep arriving too late */
     JB_RESYNC_LEVEL,   /* filtered margin out of range */
     JB_RESYNC_USER,    /* configuration changed */
+    JB_RESYNC_MEDIA,   /* alignment on the media clock */
 } jb_resync_t;
+
+/*
+ * Media clock shared with the sender (PTP): 'now' as an RTP timestamp. When it is
+ * available and the timestamps agree with it, a sample leaves the DAC exactly
+ * 'latency' after its timestamp. Otherwise the clock is recovered from the arrival
+ * of the packets.
+ */
+typedef struct {
+    uint32_t ts;
+    float    frac;
+} jb_media_t;
 
 typedef struct {
     uint32_t packets;
@@ -98,6 +112,12 @@ typedef struct {
     float    jitter;    /* RFC 3550 estimator, samples */
     float    integ;     /* ppm */
     float    ppm;       /* > 0: play faster */
+    bool     on_media;  /* locked on the media clock */
+    bool     media_seen;
+    int32_t  media_lead; /* margin the packets would have on the media clock */
+    uint32_t media_since; /* position since when they agree with it */
+    bool     media_agree;
+    float    phase_f;   /* filtered lateness on the media clock, samples */
     uint32_t locked_for;         /* samples since the last resync */
     int32_t  corr_q32;           /* ppm as a fraction, Q32 */
     uint32_t period_q16;         /* wanted sample period, ticks Q16 */
@@ -128,6 +148,10 @@ typedef struct {
     float       margin_hi;
     float       jitter;
     float       ppm;
+    bool        on_media;
+    bool        media_seen; /* media clock available */
+    int32_t     media_lead; /* margin on the media clock, samples; < 4: too late */
+    float       phase;      /* error on the media clock, samples, > 0: late */
     bool        tracking; /* false during fast acquisition */
 } jb_snapshot_t;
 
@@ -136,9 +160,13 @@ void jb_init(jb_t *jb, uint16_t *ring, uint32_t fs_hz, uint32_t period_nom,
 
 /*
  * Store one packet. rd is the position the DMA fetches next, frac the elapsed
- * part [0..1[ of the current sample period.
+ * part [0..1[ of the current sample period. media: media clock at the same time,
+ * or NULL.
  */
-void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac);
+void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac, const jb_media_t *media);
+
+/* Align the stream again on its next packet, e.g. for a new media clock offset */
+void jb_realign(jb_t *jb);
 
 /*
  * Control tick: releases played cells and finalizes the ones about to be

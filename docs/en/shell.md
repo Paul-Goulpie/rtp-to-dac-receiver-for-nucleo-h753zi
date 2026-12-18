@@ -22,6 +22,9 @@ arrows browse the history, `help <command>` gives details.
 | `audio [1\|2] latency <us> [min margin us]` | 250 to 8000 µs |
 | `audio [1\|2] volume <0-100>` | 87 % by default, see below |
 | `audio [1\|2] tone <Hz>` / `... tone off` | test signal, without network |
+| `ptp` / `ptp on` / `ptp off` | [PTP slave](ptp.md): state / start / stop |
+| `ptp domain <0-127>` | PTP domain, 0 by default |
+| `ptp [1\|2] offset <timestamp>` | `mediaclk:direct=` value of the stream |
 | `reboot` | restart |
 
 **Channels.** `[1|2]` is the optional channel number, 1 for PA4 and 2 for PA5. Without

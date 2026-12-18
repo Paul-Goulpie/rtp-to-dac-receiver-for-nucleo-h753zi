@@ -24,6 +24,8 @@
 #define LATE_RESYNC_MS  10u   /* sustained lateness before a resync */
 #define LEVEL_ERR_MAX   64.0f /* samples */
 #define MARGIN_FLOOR    2.0f  /* samples */
+#define MEDIA_ERR_MAX   8.0f  /* samples: beyond, jump instead of sliding */
+#define MEDIA_AGREE_S   2u    /* before leaving the adaptive mode */
 
 /*
  * Loop gains. Plant: d(margin)/dt = -0.048 samples/s per ppm at 48 kHz.
@@ -154,10 +156,50 @@ JB_HOT static void release_played(jb_t *jb, uint32_t rd)
     }
 }
 
-/* Map 'ts' so that the packet plays 'target' samples from now. */
-static void resync(jb_t *jb, jb_resync_t reason, uint32_t ts, uint32_t rd)
+/*
+ * How late we are on the media clock, in samples: position p leaves the DAC in
+ * (p - rd) + JB_OUT_DELAY - frac, and should in (its timestamp - now) + latency.
+ */
+static float media_phase(const jb_t *jb, const jb_media_t *m, uint32_t rd, float frac)
 {
+    int32_t whole = (int32_t)(m->ts - jb->ts_offset - rd + JB_OUT_DELAY - jb->latency);
+    return (float)whole + m->frac - frac;
+}
+
+/* Offset that cancels this phase, to half a sample. Returns the margin of 'ts'. */
+static int32_t media_offset(const jb_t *jb, const jb_media_t *m, uint32_t ts, uint32_t rd,
+                            float frac, uint32_t *offset)
+{
+    float part = m->frac - frac;
+    *offset = m->ts - rd + JB_OUT_DELAY - jb->latency + (part > 0.5f) - (part < -0.5f);
+    return (int32_t)(ts - *offset - rd);
+}
+
+/* Can a packet with this margin be played? */
+static bool media_fits(const jb_t *jb, int32_t lead)
+{
+    return lead >= (int32_t)JB_GUARD + 2 && lead + (int32_t)jb->packet_len <= (int32_t)JB_MAX_AHEAD;
+}
+
+/*
+ * Map 'ts' on the media clock when there is one and the packet can be played in
+ * time, otherwise so that it plays 'target' samples from now.
+ */
+static void resync(jb_t *jb, jb_resync_t reason, uint32_t ts, uint32_t rd, float frac,
+                   const jb_media_t *media)
+{
+    uint32_t offset = 0;
     update_target(jb);
+    jb->on_media    = false;
+    jb->media_agree = false;
+    if (media != NULL) {
+        jb->media_lead = media_offset(jb, media, ts, rd, frac, &offset);
+        jb->on_media   = media_fits(jb, jb->media_lead);
+    }
+    if (!jb->on_media) {
+        offset = ts - (rd + (uint32_t)jb->target);
+    }
+    float margin = (float)(int32_t)(ts - offset - rd);
     release_played(jb, rd);
 
     for (uint32_t i = JB_GUARD; i <= JB_MAX_AHEAD; i++) {
@@ -165,12 +207,13 @@ static void resync(jb_t *jb, jb_resync_t reason, uint32_t ts, uint32_t rd)
     }
     rewind_to(jb, rd + JB_GUARD);
 
-    jb->ts_offset  = ts - (rd + (uint32_t)jb->target);
-    jb->margin_f   = jb->target;
-    jb->margin     = jb->target;
-    jb->margin_lo  = jb->target;
-    jb->margin_hi  = jb->target;
-    jb->last_write = rd + (uint32_t)jb->target;
+    jb->ts_offset  = offset;
+    jb->margin_f   = margin;
+    jb->margin     = margin;
+    jb->margin_lo  = margin;
+    jb->margin_hi  = margin;
+    jb->last_write = ts - offset;
+    jb->phase_f    = jb->on_media ? media_phase(jb, media, rd, frac) : 0.0f;
     jb->locked_for = 0;
     jb->late_run   = false;
     jb->resync_req = JB_RESYNC_NONE;
@@ -186,7 +229,43 @@ static void resync(jb_t *jb, jb_resync_t reason, uint32_t ts, uint32_t rd)
      */
 }
 
-static void clock_recovery(jb_t *jb, float margin, uint32_t elapsed)
+/* Choose between the two clocks before a packet is placed. May request a resync. */
+static void select_clock(jb_t *jb, uint32_t ts, uint32_t rd, float frac, const jb_media_t *media)
+{
+    jb->media_seen = media != NULL;
+    if (media == NULL) {
+        if (jb->on_media) { /* go on from here, without any jump */
+            jb->on_media = false;
+            jb->target   = jb->margin_f;
+        }
+        jb->media_agree = false;
+        return;
+    }
+    if (jb->on_media) {
+        if (fabsf(media_phase(jb, media, rd, frac)) > MEDIA_ERR_MAX) {
+            jb->resync_req = JB_RESYNC_MEDIA; /* the time has been set */
+        }
+        return;
+    }
+    uint32_t offset;
+    jb->media_lead = media_offset(jb, media, ts, rd, frac, &offset);
+    if (!media_fits(jb, jb->media_lead)) {
+        jb->media_agree = false;
+    } else if (!jb->media_agree) {
+        jb->media_agree = true;
+        jb->media_since = rd;
+    } else if (rd - jb->media_since >= MEDIA_AGREE_S * jb->fs_hz) {
+        float phase = media_phase(jb, media, rd, frac);
+        if (fabsf(phase) > MEDIA_ERR_MAX) {
+            jb->resync_req = JB_RESYNC_MEDIA;
+        } else {
+            jb->on_media = true;
+            jb->phase_f  = phase;
+        }
+    }
+}
+
+static void clock_recovery(jb_t *jb, float margin, const float *phase, uint32_t elapsed)
 {
     float fs = (float)jb->fs_hz;
     float dt = clampf((float)elapsed / fs, 0.0f, 0.05f);
@@ -198,16 +277,21 @@ static void clock_recovery(jb_t *jb, float margin, uint32_t elapsed)
     jb->margin_hi = fmaxf(jb->margin_hi, margin);
 
     jb->margin_f += (margin - jb->margin_f) * (dt / (FILTER_TAU_S + dt));
+    if (phase != NULL) {
+        jb->phase_f += (*phase - jb->phase_f) * (dt / (FILTER_TAU_S + dt));
+    }
 
+    /* The media clock is free of network jitter: the fast loop can stay */
     bool  acq = jb->locked_for < ACQ_TIME_S * jb->fs_hz;
-    float kp  = acq ? KP_ACQ : KP_TRACK;
-    float ki  = acq ? KI_ACQ : KI_TRACK;
+    bool  fast = acq || phase != NULL;
+    float kp  = fast ? KP_ACQ : KP_TRACK;
+    float ki  = fast ? KI_ACQ : KI_TRACK;
     if (acq) {
         jb->locked_for += elapsed;
     }
 
     /* Packets arriving earlier and earlier: the sender is faster than us. */
-    float err = jb->margin_f - jb->target;
+    float err = phase != NULL ? jb->phase_f : jb->margin_f - jb->target;
     jb->integ = clampf(jb->integ + ki * err * dt, -PPM_MAX, PPM_MAX);
     set_ppm(jb, clampf(kp * err + jb->integ, -PPM_MAX, PPM_MAX));
 }
@@ -235,7 +319,7 @@ void jb_init(jb_t *jb, uint16_t *ring, uint32_t fs_hz, uint32_t period_nom,
     finalize(jb, 2u * tick_samples + HORIZON_EXTRA);
 }
 
-void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac)
+void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac, const jb_media_t *media)
 {
     uint32_t n = pkt->payload_len / 2u;
 
@@ -275,15 +359,18 @@ void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac)
         }
     }
 
+    select_clock(jb, pkt->timestamp, rd, frac, media);
     if (jb->resync_req != JB_RESYNC_NONE) {
-        resync(jb, jb->resync_req, pkt->timestamp, rd);
+        /* A margin out of range on the media clock: leave it for now */
+        resync(jb, jb->resync_req, pkt->timestamp, rd, frac,
+               jb->resync_req == JB_RESYNC_LEVEL ? NULL : media);
     }
 
     uint32_t pos   = pkt->timestamp - jb->ts_offset;
     int32_t  ahead = (int32_t)(pos - rd);
 
     if (ahead + (int32_t)n > (int32_t)JB_MAX_AHEAD || ahead < -(int32_t)jb->fs_hz) {
-        resync(jb, JB_RESYNC_TS_JUMP, pkt->timestamp, rd);
+        resync(jb, JB_RESYNC_TS_JUMP, pkt->timestamp, rd, frac, media);
     } else if (ahead + (int32_t)n <= (int32_t)JB_GUARD) {
         /*
          * Entirely late. After a network stall the end of the burst is often
@@ -298,7 +385,7 @@ void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac)
         if (rd - jb->late_since < jb->fs_hz * LATE_RESYNC_MS / 1000u) {
             return;
         }
-        resync(jb, JB_RESYNC_LATE, pkt->timestamp, rd);
+        resync(jb, JB_RESYNC_LATE, pkt->timestamp, rd, frac, media);
     }
     jb->late_run = false;
 
@@ -330,9 +417,11 @@ void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac)
     }
 
     if (in_order) {
-        clock_recovery(jb, (float)ahead - frac, pos - jb->last_write);
+        float phase = jb->on_media ? media_phase(jb, media, rd, frac) : 0.0f;
+        clock_recovery(jb, (float)ahead - frac, jb->on_media ? &phase : NULL, pos - jb->last_write);
         jb->last_write = pos;
-        if (fabsf(jb->margin_f - jb->target) > LEVEL_ERR_MAX ||
+        /* On the media clock, the margin is what the network makes it */
+        if ((!jb->on_media && fabsf(jb->margin_f - jb->target) > LEVEL_ERR_MAX) ||
             jb->margin_f < MARGIN_FLOOR) {
             jb->resync_req = JB_RESYNC_LEVEL; /* applied on the next packet */
         }
@@ -370,6 +459,11 @@ void jb_set_latency(jb_t *jb, uint32_t latency, uint32_t margin_min)
     if (jb->margin_min < JB_GUARD + 2u) {
         jb->margin_min = JB_GUARD + 2u;
     }
+    jb_realign(jb);
+}
+
+void jb_realign(jb_t *jb)
+{
     if (jb->active) {
         jb->resync_req = JB_RESYNC_USER;
     }
@@ -408,7 +502,12 @@ void jb_snapshot(jb_t *jb, jb_snapshot_t *out, bool reset_extrema)
     out->packet_len   = jb->packet_len;
     out->latency_cfg  = jb->latency;
     out->margin_min   = jb->margin_min;
-    out->latency      = jb->margin_f + (float)(jb->packet_len + JB_PIPELINE);
+    out->on_media     = jb->active && jb->on_media;
+    out->media_seen   = jb->media_seen;
+    out->media_lead   = jb->media_lead;
+    out->phase        = jb->phase_f;
+    out->latency      = out->on_media ? (float)jb->latency + jb->phase_f
+                                      : jb->margin_f + (float)(jb->packet_len + JB_PIPELINE);
     out->target       = jb->target;
     out->margin_f     = jb->margin_f;
     out->margin_lo    = jb->margin_lo;
@@ -432,7 +531,7 @@ void jb_reset_stats(jb_t *jb)
 const char *jb_resync_name(jb_resync_t reason)
 {
     static const char *const names[] = {
-        "none", "start", "ssrc", "ts-jump", "late", "level", "config",
+        "none", "start", "ssrc", "ts-jump", "late", "level", "config", "media",
     };
     return (unsigned)reason < sizeof(names) / sizeof(names[0]) ? names[reason] : "?";
 }

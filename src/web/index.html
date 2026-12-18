@@ -33,7 +33,7 @@ label{display:grid;gap:3px;font-size:12px;color:var(--dim)}
 label.wide{flex:1 1 180px}
 input,select,button{font:inherit;font-size:14px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:5px;padding:6px 8px;height:34px}
 input[type=range]{padding:0;width:100%;accent-color:var(--accent)}
-input[type=number]{width:92px}input[name=group]{width:140px}
+input[type=number]{width:92px}input[name=group],input[name=ts_offset]{width:140px}
 button{cursor:pointer;font-weight:600;padding:6px 14px}
 button:hover{border-color:var(--accent)}
 button.go{background:var(--accent);border-color:var(--accent);color:var(--bg)}
@@ -43,7 +43,7 @@ button.go{background:var(--accent);border-color:var(--accent);color:var(--bg)}
 canvas{display:block;width:100%;height:280px;margin-top:12px}
 #read{color:var(--dim);font-variant-numeric:tabular-nums;font-size:13px;margin-top:8px}
 .tools{display:flex;gap:8px;flex-wrap:wrap}
-#sys{margin-bottom:24px}
+#sys{margin-bottom:24px}#ptp{margin-bottom:16px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
 td,th{text-align:right;padding:4px 0 4px 12px;border-bottom:1px solid var(--line)}
 td:first-child,th:first-child{text-align:left;padding-left:0}
@@ -64,6 +64,18 @@ th{color:var(--dim);font-size:12px;font-weight:600}
   </div></div>
   <canvas id="cv" role="img"></canvas>
   <div id="read"></div>
+</section>
+<section id="ptp" hidden>
+  <div class="top"><h2 data-t="ptptitle"></h2><span class="state"></span></div>
+  <div class="source"></div>
+  <dl></dl>
+  <h3 data-t="settings"></h3>
+  <form data-url="ptp">
+    <label><span data-t="ptpuse"></span><select name="on"><option value="0" data-t="off"></option><option value="1" data-t="on"></option></select></label>
+    <label><span data-t="domain"></span><input name="domain" type="number" min="0" max="127" required></label>
+    <button class="go" data-t="apply"></button>
+  </form>
+  <div class="msg" role="alert"></div>
 </section>
 <section id="sys">
   <div class="top"><h2 data-t="board"></h2><button id="reset" type="button" data-t="reset"></button></div>
@@ -88,6 +100,10 @@ th{color:var(--dim);font-size:12px;font-weight:600}
     <label><span data-t="marginmin"></span><input name="margin" type="number" min="0" max="4000" required></label>
     <button class="go" data-t="apply"></button>
   </form>
+  <form data-url="ptp" class="tsoff">
+    <label><span data-t="tsoffset"></span><input name="ts_offset" type="number" min="0" max="4294967295" required></label>
+    <button class="go" data-t="apply"></button>
+  </form>
   <form data-url="audio" data-live>
     <label class="wide"><span><span data-t="volume"></span> <output></output></span><input name="volume" type="range" min="0" max="100"></label>
     <label><span data-t="tone"></span><input class="hz" type="number" min="1" max="24000" value="1000"></label>
@@ -99,12 +115,12 @@ th{color:var(--dim);font-size:12px;font-weight:600}
 <script>
 'use strict';
 const FR=/^fr/i.test(new URLSearchParams(location.search).get('lang')||navigator.language);
-const T=FR?{scope:'Signal envoyé au DAC',auto:'base de temps auto',board:'Carte',reset:'Remettre les compteurs à zéro',times:'Temps d’exécution (µs)',network:'Ethernet',stream:'Flux reçu',mode:'mode',off:'arrêté',group:'groupe',apply:'Appliquer',audio:'Audio',latency:'latence (µs)',marginmin:'marge min. (µs)',volume:'Volume',tone:'tonalité (Hz)',
+const T=FR?{ptptitle:'Synchronisation PTP',settings:'Réglages',ptpuse:'esclave PTP',on:'activé',domain:'domaine',tsoffset:'décalage de timestamp PTP',ptpoff:'désactivé',ptpnomaster:'aucun maître',ptpacq:'accrochage',ptplocked:'accroché',master:'maître',ptpoffset:'Écart moyen',ptpdelay:'Délai du trajet',ptprate:'Correction du quartz',onptp:'en lecture, à l’heure PTP',ptplate:'PTP non utilisé : latence trop courte de',ptpother:'PTP non utilisé : timestamps sans rapport avec l’heure PTP',scope:'Signal envoyé au DAC',auto:'base de temps auto',board:'Carte',reset:'Remettre les compteurs à zéro',times:'Temps d’exécution (µs)',network:'Ethernet',stream:'Flux reçu',mode:'mode',off:'arrêté',group:'groupe',apply:'Appliquer',audio:'Audio',latency:'latence (µs)',marginmin:'marge min. (µs)',volume:'Volume',tone:'tonalité (Hz)',
 channel:'Canal',locked:'en lecture, horloge accrochée',acquiring:'en lecture, accrochage de l’horloge',test:'tonalité de test',idle:'aucun flux reçu',stopped:'arrêté',from:'depuis',perpkt:'paquets de',
 now:'Latence',margin:'Marge (min.)',jitter:'Gigue',ppm:'Correction',lost:'Perdus',concealed:'Échantillons masqués',late:'En retard',resyncs:'Resync',rate:'Paquets/s',
 hold:'Figer',run:'Reprendre',toneon:'Jouer la tonalité',toneoff:'Arrêter la tonalité',offline:'Pas de réponse de la carte, nouvel essai en cours',nosignal:'pas de signal',aperiodic:'signal non périodique',peak:'crête',rms:'efficace',full:'de la pleine échelle, après volume',hidden:'masqués',cpu:'CPU',up:'actif depuis',clock:'horloge carte',link:'lien',nolink:'lien coupé',
 stage:'étape',avg:'moyenne',max:'maximum',irq:'interruption vers tâche',lwip:'entrée lwIP',rtp:'RTP et buffer',tick:'tick audio',web:'envoi web',rx:'trames reçues',errors:'erreurs',starved:'sans descripteur libre',tx:'trames émises',dropped:'émissions abandonnées'}
-:{scope:'Signal sent to the DAC',auto:'auto time base',board:'Board',reset:'Reset counters',times:'Execution times (µs)',network:'Ethernet',stream:'Received stream',mode:'mode',off:'off',group:'group',apply:'Apply',audio:'Audio',latency:'latency (µs)',marginmin:'min. margin (µs)',volume:'Volume',tone:'tone (Hz)',
+:{ptptitle:'PTP synchronization',settings:'Settings',ptpuse:'PTP slave',on:'on',domain:'domain',tsoffset:'PTP timestamp offset',ptpoff:'off',ptpnomaster:'no master',ptpacq:'acquiring',ptplocked:'locked',master:'master',ptpoffset:'Mean offset',ptpdelay:'Path delay',ptprate:'Crystal correction',onptp:'playing, on PTP time',ptplate:'PTP not used: latency too short by',ptpother:'PTP not used: timestamps unrelated to the PTP time',scope:'Signal sent to the DAC',auto:'auto time base',board:'Board',reset:'Reset counters',times:'Execution times (µs)',network:'Ethernet',stream:'Received stream',mode:'mode',off:'off',group:'group',apply:'Apply',audio:'Audio',latency:'latency (µs)',marginmin:'min. margin (µs)',volume:'Volume',tone:'tone (Hz)',
 channel:'Channel',locked:'playing, clock locked',acquiring:'playing, acquiring clock',test:'test tone',idle:'no stream received',stopped:'off',from:'from',perpkt:'packets of',
 now:'Latency',margin:'Margin (min.)',jitter:'Jitter',ppm:'Correction',lost:'Lost',concealed:'Concealed samples',late:'Late',resyncs:'Resyncs',rate:'Packets/s',
 hold:'Hold',run:'Run',toneon:'Play tone',toneoff:'Stop tone',offline:'The board does not answer, trying again',nosignal:'no signal',aperiodic:'not periodic',peak:'peak',rms:'rms',full:'of full scale, after volume',hidden:'concealed',cpu:'CPU',up:'up',clock:'board clock',link:'link',nolink:'link down',
@@ -143,7 +159,7 @@ async function post(path,body){
 }
 async function send(c,f,p){
   const msg=$('.msg',c.el);
-  p.set('ch',c.ch);
+  if(c.ch)p.set('ch',c.ch);
   try{await post(f.dataset.url,p);text(msg,'');f.dirty=false;refresh()}catch(e){text(msg,e.message)}
 }
 /* Follow the board, except what is being edited */
@@ -153,17 +169,38 @@ function sync(f,values){
   show(f);
 }
 let last;
+/* PTP is locked, but the stream cannot use it */
+function why(s){
+  const m=s.ptp_margin;
+  if(!s.ptp_seen||s.ptp||m>=4&&m<=512)return'';
+  return' · '+(m<4&&m>-4800?`${T.ptplate} ${num((4-m)/.048)} µs`:T.ptpother);
+}
+/* ---- PTP card ---- */
+const pc={ch:0,el:$('#ptp'),dd:{}};
+for(const f of ['ptpoffset','ptpdelay','ptprate']){const d=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');text(dt,T[f]);d.append(dt,dd);$('dl',pc.el).append(d);pc.dd[f]=dd}
+{const f=$('form',pc.el);f.oninput=()=>{f.dirty=true};f.onsubmit=e=>{e.preventDefault();send(pc,f,new URLSearchParams(new FormData(f)))}}
+function showPtp(p){
+  pc.el.hidden=!p;
+  if(!p)return;
+  const st=$('.state',pc.el),m=p.master;
+  text(st,!p.on?T.ptpoff:p.locked?T.ptplocked:m?T.ptpacq:T.ptpnomaster);
+  st.className='state '+(p.locked?'on':p.on?'wait':'');
+  text($('.source',pc.el),m?`${T.master} ${m}, ${p.master_ip}`:'');
+  text(pc.dd.ptpoffset,m?num(p.noise_us,2)+' µs':'–');text(pc.dd.ptpdelay,m?num(p.delay_us,2)+' µs':'–');text(pc.dd.ptprate,m?num(p.ppm,2)+' ppm':'–');
+  sync($('form',pc.el),{on:p.on,domain:p.domain});
+}
 function showChannel(c,s,old,dt){
   const el=c.el,st=$('.state',el),a=s.active;
   c.tone=s.tone;
-  text(st,a?(s.locked?T.locked:T.acquiring):s.tone?T.test:s.mode==='off'?T.stopped:T.idle);
-  st.className='state '+(a?(s.locked?'on':'wait'):s.tone?'on':'');
-  text($('.source',el),a?`${T.from} ${s.from}, ${T.perpkt} ${num(s.packet_us)} µs, ssrc ${s.ssrc}`:'');
+  text(st,a?(s.ptp?T.onptp:s.locked?T.locked:T.acquiring):s.tone?T.test:s.mode==='off'?T.stopped:T.idle);
+  st.className='state '+(a?(s.ptp||s.locked?'on':'wait'):s.tone?'on':'');
+  text($('.source',el),a?`${T.from} ${s.from}, ${T.perpkt} ${num(s.packet_us)} µs, ssrc ${s.ssrc}`+why(s):'');
   const v={now:a?num(s.now_us/1000,2)+' ms':'–',margin:a?`${num(s.margin_us[0])} (${num(s.margin_us[1])}) µs`:'–',jitter:a?num(s.jitter_us,1)+' µs':'–',ppm:a?num(s.ppm,1)+' ppm':'–',
     rate:old&&dt>0?num(Math.max(0,s.packets-old.packets)/dt):'–',lost:num(s.lost),late:num(s.late),concealed:num(s.concealed),resyncs:num(s.resyncs)};
   for(const f of FIELDS)text(c.dd[f],v[f]);
   for(const f of ['lost','late','concealed'])c.dd[f].classList.toggle('bad',s[f]>0);
-  const [rtp,lat,live]=$$('form',el);
+  const [rtp,lat,tso,live]=$$('form',el);
+  tso.hidden=!last.ptp;sync(tso,{ts_offset:s.ts_offset});
   sync(rtp,s.mode==='off'?{mode:s.mode}:{mode:s.mode,port:s.port,...(s.mode==='multicast'?{group:s.group}:{})});
   sync(lat,{latency:s.latency_us,margin:s.margin_min_us});
   sync(live,{volume:s.volume});
@@ -182,6 +219,7 @@ async function refresh(){
     text($('#name'),s.name);
     const h=Math.floor(s.uptime/3600),m=Math.floor(s.uptime/60)%60;
     text($('#board'),[s.ip,s.mbps?`${T.link} ${s.mbps} Mbit/s`:T.nolink,dt>0?`${T.cpu} ${num(100*(1-u32(s.idle_us,o.idle_us)/1e6/dt),1)} %`:'',`${T.clock} ${num(s.clock_ppm)} ppm`,`${T.up} ${h} h ${m} min`].filter(Boolean).join(' · '));
+    showPtp(s.ptp);
     s.ch.forEach((c,i)=>showChannel(cards[i],c,o&&o.ch[i],dt));
     table($('#prof'),[[T.stage,T.avg,T.max],...Object.entries(s.prof).map(([k,v])=>[T[k],num(v[0],1),num(v[1],1)])]);
     table($('#eth'),Object.entries(s.eth).map(([k,v])=>[T[k],num(v)]));

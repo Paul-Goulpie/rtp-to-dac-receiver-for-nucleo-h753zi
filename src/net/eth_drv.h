@@ -49,7 +49,19 @@ bool eth_rx_get(uint8_t **buf, uint32_t *len);
 uint8_t *eth_tx_buffer(void);
 void eth_tx_send(uint32_t len);
 
-/* Perfect multicast filtering, 3 reference-counted addresses. */
+/*
+ * Dates from the MAC, in ns, while its timestamp counter runs (ptp_clock.h).
+ * Reception: date of the frame returned last by eth_rx_get(), false if none.
+ * Transmission: ask for the date of the next frame, then read it later.
+ */
+bool eth_rx_timestamp(int64_t *ns);
+void eth_tx_timestamp_next(void);
+bool eth_tx_timestamp_get(int64_t *ns);
+
+/*
+ * Multicast filter, 8 reference-counted addresses: exact for the first 3, by
+ * 6-bit hash for the others (the stack drops what passes by accident).
+ */
 bool eth_mcast_add(const uint8_t mac[6]);
 void eth_mcast_remove(const uint8_t mac[6]);
 

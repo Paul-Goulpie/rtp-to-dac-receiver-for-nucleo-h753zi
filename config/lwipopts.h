@@ -52,8 +52,8 @@ void sys_mark_tcpip_thread(void);
 #define MEM_SIZE                        (12 * 1024)
 #define PBUF_POOL_SIZE                  4
 #define MEMP_NUM_PBUF                   32
-#define MEMP_NUM_UDP_PCB                4
-#define MEMP_NUM_IGMP_GROUP             4
+#define MEMP_NUM_UDP_PCB                6 /* DHCP, 2 for RTP, 2 for PTP */
+#define MEMP_NUM_IGMP_GROUP             5 /* all systems, 2 for RTP, PTP */
 
 /*
  * TCP must not disturb RTP. Two segments in flight for each connection bound the

@@ -19,6 +19,7 @@
 #include "fmt.h"
 #include "net.h"
 #include "prof.h"
+#include "ptp.h"
 #include "rtp_session.h"
 #include "scope.h"
 
@@ -153,6 +154,32 @@ static void format_event(const ev_t *e, char *buf, size_t size)
     case EV_ETH_DMA_ERR:
         snprintf(buf, size, "ethernet DMA fatal error, DMACSR %08lx", U(e->a));
         break;
+    case EV_PTP_ON:
+        snprintf(buf, size, "ptp started, domain %lu", U(e->a));
+        break;
+    case EV_PTP_OFF:
+        snprintf(buf, size, "ptp stopped");
+        break;
+    case EV_PTP_MASTER:
+        snprintf(buf, size, "ptp master %06lx.%04lx.%06lx", U(e->a >> 8),
+                 U(((e->a & 0xFFu) << 8) | (e->b >> 24)), U(e->b & 0xFFFFFFu));
+        break;
+    case EV_PTP_NO_MASTER:
+        snprintf(buf, size, "ptp master lost");
+        break;
+    case EV_PTP_LOCKED:
+        snprintf(buf, size, "ptp locked, crystal corrected by %ld ppm, path delay %lu ns",
+                 (long)(int32_t)e->a, U(e->b));
+        break;
+    case EV_PTP_UNLOCKED:
+        snprintf(buf, size, "ptp unlocked");
+        break;
+    case EV_CLOCK_PTP:
+        snprintf(buf, size, "plays on the ptp time");
+        break;
+    case EV_CLOCK_ADAPTIVE:
+        snprintf(buf, size, "plays on the recovered sender clock");
+        break;
     }
 }
 
@@ -222,6 +249,20 @@ static void print_rtp(uint32_t ch, const jb_snapshot_t *s)
     out("\r\n");
 }
 
+/* PTP is locked, but the stream cannot use it */
+static void print_why_not_ptp(const jb_snapshot_t *s)
+{
+    if (!s->active || !s->media_seen) {
+        return;
+    }
+    if (s->media_lead < 4 && s->media_lead > -(int32_t)AUDIO_FS_HZ / 10) {
+        out("note     : not on the ptp time: packets %s us too late, increase the latency\r\n",
+            fix(SAMPLES_TO_US(4 - s->media_lead), 0).s);
+    } else if (s->media_lead < 0 || s->media_lead > (int32_t)JB_MAX_AHEAD) {
+        out("note     : not on the ptp time: unrelated timestamps, see 'help ptp'\r\n");
+    }
+}
+
 static void print_audio(uint32_t ch, const jb_snapshot_t *s)
 {
     out("latency  : %s ms configured", fix(SAMPLES_TO_MS(s->latency_cfg), 2).s);
@@ -238,9 +279,57 @@ static void print_audio(uint32_t ch, const jb_snapshot_t *s)
             out("note     : packets are too long for this latency, see 'help audio'\r\n");
         }
     }
-    out("clock    : %s ppm (sender)\r\n", fix(s->ppm, 2).s);
+    if (s->on_media) {
+        out("clock    : ptp, error %s us", fix(SAMPLES_TO_US(s->phase), 1).s);
+        out(" (%s ppm)\r\n", fix(s->ppm, 2).s);
+    } else {
+        out("clock    : %s ppm (sender)\r\n", fix(s->ppm, 2).s);
+        print_why_not_ptp(s);
+    }
     out("volume   : %lu %%\r\n", U(audio_get_volume(ch)));
 }
+
+#if PTP_ENABLED
+static void print_ptp(bool details)
+{
+    ptp_status_t p;
+    ptp_get(&p);
+    out("ptp      : %s", ptp_state_name(&p));
+    if (p.enabled) {
+        out(", domain %u", p.domain);
+    }
+    if (p.has_master) {
+        out(", master %s at %s", clock_id_str(p.master).s, ip_str(p.master_ip).s);
+    }
+    out("\r\n");
+    if (!details) {
+        return;
+    }
+    if (p.has_master) {
+        out("grandmst : %s\r\n", clock_id_str(p.grandmaster).s);
+    }
+    if (p.enabled) {
+        out("time     : %lu s\r\n", U(p.seconds));
+        out("offset   : %s us last", fix(p.offset_ns / 1e3f, 2).s);
+        out(", %s us mean absolute\r\n", fix(p.noise_ns / 1e3f, 2).s);
+        out("delay    : %s us one way\r\n", fix(p.delay_ns / 1e3f, 2).s);
+        out("rate     : %s ppm added to the crystal\r\n", fix(p.ppb / 1e3f, 3).s);
+        out("messages : sync %lu, delay %lu, malformed %lu, not dated %lu, spikes ignored %lu, time set %lu\r\n",
+            U(p.stats.syncs), U(p.stats.delays), U(p.stats.malformed), U(p.stats.no_timestamp),
+            U(p.stats.spikes), U(p.stats.steps));
+    }
+    for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
+        jb_snapshot_t s;
+        audio_get(ch, &s, false);
+        out("channel %lu: %s", U(ch + 1u), s.on_media ? "on the ptp time" : s.active ? "recovered clock" : "idle");
+        if (s.on_media) {
+            out(", error %s us", fix(SAMPLES_TO_US(s.phase), 1).s);
+        }
+        out(", media offset %lu\r\n", U(audio_get_media_offset(ch)));
+        print_why_not_ptp(&s);
+    }
+}
+#endif
 
 static void cmd_status(EmbeddedCli *cli, char *args, void *ctx)
 {
@@ -249,6 +338,9 @@ static void cmd_status(EmbeddedCli *cli, char *args, void *ctx)
         U(xPortGetFreeHeapSize()), U(xPortGetMinimumEverFreeHeapSize()));
     out("clock    : board error %s ppm, compensated\r\n", fix(clock_cal_ppm(), 1).s);
     print_net();
+#if PTP_ENABLED
+    print_ptp(false);
+#endif
     for (uint32_t ch = 0; ch < AUDIO_CHANNELS; ch++) {
         jb_snapshot_t s;
         audio_get(ch, &s, false);
@@ -288,6 +380,9 @@ static void cmd_stats(EmbeddedCli *cli, char *args, void *ctx)
     if (strcmp(arg(args, 1), "reset") == 0) {
         audio_reset_stats();
         rtp_session_reset_counters();
+#if PTP_ENABLED
+        ptp_reset_stats();
+#endif
         memset(&g_eth_stats, 0, sizeof(g_eth_stats));
         memset(g_prof, 0, sizeof(g_prof));
         return;
@@ -644,6 +739,32 @@ static void cmd_audio(EmbeddedCli *cli, char *args, void *ctx)
     }
 }
 
+#if PTP_ENABLED
+static void cmd_ptp(EmbeddedCli *cli, char *args, void *ctx)
+{
+    (void)cli; (void)ctx;
+    uint16_t at;
+    int given = take_channel(args, &at); /* ptp 2 offset <n> */
+    const char *a = arg(args, at);
+    const char *value = arg(args, at + 1u);
+    uint32_t v;
+
+    if (*a == '\0' && given < 0) {
+        print_ptp(true);
+    } else if (strcmp(a, "on") == 0 || strcmp(a, "off") == 0) {
+        if (!ptp_enable(a[1] == 'n')) {
+            out("failed: refused by the network stack\r\n");
+        }
+    } else if (strcmp(a, "domain") == 0 && parse_u32(value, 127u, &v)) {
+        ptp_set_domain((uint8_t)v);
+    } else if (strcmp(a, "offset") == 0 && parse_u32(value, 0xFFFFFFFFu, &v)) {
+        audio_set_media_offset(given < 0 ? 0u : (uint32_t)given, v);
+    } else {
+        out("usage: ptp [on | off | domain <0-127> | [1|2] offset <timestamp>]\r\n");
+    }
+}
+#endif
+
 static void cmd_reboot(EmbeddedCli *cli, char *args, void *ctx)
 {
     (void)cli; (void)args; (void)ctx;
@@ -670,6 +791,13 @@ static const CliCommandBinding s_commands[] = {
                "\t  below its minimum, so 1 ms needs packets of 500 us or less\r\n"
                "\taudio [1|2] volume <0-100>\r\n\taudio [1|2] tone <Hz>|off: test signal\r\n"
                "\tSettings apply to channel 1 when no channel is given", true, NULL, cmd_audio },
+#if PTP_ENABLED
+    { "ptp", "PTP slave (IEEE 1588-2008), for senders on the same PTP time\r\n"
+             "\tptp: state and measurements\r\n\tptp on|off\r\n\tptp domain <0-127>\r\n"
+             "\tptp [1|2] offset <timestamp>: 'mediaclk:direct=' value of the stream, 0 by default\r\n"
+             "\tOnce locked, a sample is played at its timestamp + latency. A stream whose\r\n"
+             "\ttimestamps do not follow the PTP time keeps its recovered clock", true, NULL, cmd_ptp },
+#endif
     { "reboot", "Restart the board", true, NULL, cmd_reboot },
 };
 

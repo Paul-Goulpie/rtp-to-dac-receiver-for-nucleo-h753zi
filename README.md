@@ -3,7 +3,7 @@
 *[Version française](README.fr.md)*
 
 Plays two independent RTP audio streams (L16, 48 kHz, mono) on the two channels of
-the internal 12-bit DAC of an STM32H753, with 1 ms of latency and without PTP: the
+the internal 12-bit DAC of an STM32H753, with 1 ms of latency. No PTP is needed: the
 clock drift between each sender and the receiver is measured and compensated locally.
 
 - Two channels, each with its own stream, sample clock and settings
@@ -16,6 +16,7 @@ clock drift between each sender and the receiver is measured and compensated loc
 - Zero-copy reception, from the Ethernet DMA buffer to the audio ring
 - Debug shell on the ST-LINK serial port (115200 baud)
 - **Web page** with state, oscilloscope and settings
+- **Optional PTP slave**, on or off at run time, to align several receivers (AES67 timestamps)
 - FreeRTOS, lwIP, CMSIS registers. No CubeMX project, no HAL
 - Plain Makefile, OpenOCD and GDB
 
@@ -84,6 +85,13 @@ Open `http://<board address>/` to follow both channels and change their settings
 no password: use it on a trusted network, or build without it (`make WEB=0`).
 Details: [Web interface](docs/en/web.md).
 
+## PTP (optional)
+
+`ptp on` in the shell, or the web page, makes the board follow a PTP master. A stream whose
+timestamps follow the same time then plays at timestamp + latency, the same on all the receivers.
+Other streams keep their recovered clock. `make PTP=0` builds without it.
+Details: [PTP synchronization](docs/en/ptp.md).
+
 ## About the 1 ms
 
 Latency is counted from the capture of a sample to its output on the DAC,
@@ -109,6 +117,7 @@ jitters more than the margin, raise the latency: `audio latency 2000`.
 | Design: data path, DMA, clock recovery, memory | [architecture](docs/en/architecture.md) | [architecture](docs/fr/architecture.md) |
 | Shell commands, how to read them | [shell](docs/en/shell.md) | [shell](docs/fr/shell.md) |
 | Web interface, HTTP API, effect on the audio | [web](docs/en/web.md) | [web](docs/fr/web.md) |
+| PTP synchronization: use, conditions, results | [ptp](docs/en/ptp.md) | [ptp](docs/fr/ptp.md) |
 | Tests, first power-up, debugging | [testing](docs/en/testing.md) | [tests](docs/fr/tests.md) |
 
 ## Layout
@@ -117,9 +126,10 @@ jitters more than the margin, raise the latency: `audio latency 2000`.
     src/net      Ethernet driver, lwIP glue, RTP session
     src/shell    UART console, commands
     src/web      web server, API and page
+    src/ptp      PTP slave (portable core), MAC time counter
     src/bsp      clocks, MPU, event log, profiling, fault report
     config       FreeRTOS and lwIP configuration
-    tests        host simulation, Renode end-to-end test, web test on a board
+    tests        host simulation, Renode end-to-end test, web and PTP tests on a board
     third_party  git submodules
 
 Dependencies (submodules): STM32CubeH7 v1.13.1 (device headers and startup

@@ -55,7 +55,7 @@ the 12 most significant bits, so no conversion is needed.
 |------|----------|------|
 | `eth_rx` | 6 | reception, lwIP, jitter buffer |
 | `tcpip` | 5 | lwIP timers (DHCP, ARP, IGMP, TCP) |
-| `netmgr` | 2 | PHY polling every 100 ms, LEDs |
+| `netmgr` | 2 | PHY polling every 100 ms, LEDs, PTP delay requests and timeouts |
 | `shell` | 1 | debug shell |
 | `web` | 1 | [web interface](web.md): requests and responses |
 
@@ -73,7 +73,7 @@ does not touch the other.
 all use 5004. There is one socket for each port in use, and the RTP callback gives the
 packet to every channel whose address matches.
 
-**Alignment.** The channels are not locked to each other. With the same stream on
+**Alignment.** Without [PTP](ptp.md), the channels are not locked to each other. With the same stream on
 both, the difference between their latencies stayed within 1 µs on the board; with two
 streams from the same PC, within 4 µs. That is fine for two mono outputs or ordinary
 stereo, but a loss or a resync on one channel is not mirrored on the other. A stereo
@@ -170,6 +170,7 @@ The time base is moved ("resync") only when:
 | `late` | all packets late for more than 10 ms |
 | `level` | filtered margin 64 samples away from the target, or below 2 samples |
 | `config` | latency or packet size changed |
+| `media` | the stream moves to the [PTP time](ptp.md), or that time was set again |
 
 A resync keeps the integrator of the PI, unlike the prototype: it holds the
 frequency offset of the crystals, which has not changed.
@@ -192,7 +193,8 @@ Transmission is copied to D2 SRAM. It only concerns ARP, DHCP, IGMP, ping and th
 
 - Two streams, L16 mono 48 kHz only. The payload type is displayed, not checked.
 - Packets up to 240 samples (5 ms), latency up to 400 samples (8.3 ms).
-- 3 multicast addresses in the MAC filter: IGMP and one for each channel.
+- 3 exact multicast addresses in the MAC filter, normally IGMP and one for each channel. The others
+  (PTP) go through its hash table, so a few foreign groups may reach lwIP, which drops them.
 - No IP fragments (so no `ping` larger than 1472 bytes).
 - The configuration is not saved: defaults are in `src/app_config.h`.
-- Several receivers on the same stream are not phase-aligned: this needs PTP.
+- Several receivers on the same stream are only phase-aligned with [PTP](ptp.md).

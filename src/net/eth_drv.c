@@ -26,7 +26,10 @@ typedef struct {
 #define RDES3_WB_PL     0x7FFFu
 #define RDES1_IPHE      (1u << 3)
 #define RDES1_IPCE      (1u << 7)
+#define RDES1_TSA       (1u << 14) /* a context descriptor follows, with the date */
 #define TDES2_B1L       0x3FFFu
+#define TDES2_TTSE      (1u << 30)
+#define TDES3_WB_TTSS   (1u << 17)
 #define TDES3_CIC_FULL  (3u << 16) /* IP header and payload checksum insertion */
 
 static eth_desc_t s_rx_desc[ETH_RX_DESC] DMA_SECTION;
@@ -37,6 +40,10 @@ static uint8_t *s_rx_owner[ETH_RX_DESC]; /* buffer held by each descriptor */
 static uint32_t s_rx_fill;               /* next descriptor to give */
 static uint32_t s_rx_next;               /* next descriptor to read */
 static uint32_t s_tx_next;
+static bool     s_rx_dated;
+static int64_t  s_rx_date;
+static bool     s_tx_date_next;          /* date the next frame */
+static int      s_tx_dated = -1;         /* descriptor that will hold the date */
 
 static void (*s_rx_isr)(void);
 eth_stats_t g_eth_stats;
@@ -250,6 +257,36 @@ bool eth_rx_refill(uint8_t *buf)
     return true;
 }
 
+static int64_t desc_date(const eth_desc_t *d)
+{
+    return (int64_t)d->des1 * 1000000000LL + (int64_t)d->des0;
+}
+
+/* The date is in the next descriptor, written just after the one of the frame */
+static void rx_read_date(uint32_t i)
+{
+    const eth_desc_t *d = &s_rx_desc[i];
+    if (s_rx_owner[i] == NULL) {
+        return;
+    }
+    for (uint32_t n = 0; (d->des3 & DES3_OWN) != 0u; n++) {
+        if (n == 200u) {
+            return;
+        }
+    }
+    __DMB();
+    if (d->des3 & DES3_CTXT) {
+        s_rx_date  = desc_date(d);
+        s_rx_dated = true;
+    }
+}
+
+bool eth_rx_timestamp(int64_t *ns)
+{
+    *ns = s_rx_date;
+    return s_rx_dated;
+}
+
 bool eth_rx_get(uint8_t **buf, uint32_t *len)
 {
     uint32_t i = s_rx_next;
@@ -261,11 +298,22 @@ bool eth_rx_get(uint8_t **buf, uint32_t *len)
         return false;
     }
     __DMB();
+    s_rx_dated = false;
+    if (des3 & DES3_CTXT) { /* date already read with its frame: only a free buffer */
+        *buf = s_rx_owner[i];
+        *len = 0;
+        s_rx_owner[i] = NULL;
+        s_rx_next = (i + 1u) % ETH_RX_DESC;
+        return true;
+    }
 
     const uint32_t whole = DES3_FD | DES3_LD;
     bool ok = (des3 & (whole | DES3_CTXT | RDES3_WB_ES)) == whole;
     if (ok && (des3 & RDES3_WB_RS1V) && (s_rx_desc[i].des1 & (RDES1_IPHE | RDES1_IPCE))) {
         ok = false;
+    }
+    if (ok && (des3 & RDES3_WB_RS1V) && (s_rx_desc[i].des1 & RDES1_TSA)) {
+        rx_read_date((i + 1u) % ETH_RX_DESC);
     }
     if (ok) {
         g_eth_stats.rx_frames++;
@@ -296,6 +344,13 @@ void eth_tx_send(uint32_t len)
     d->des0 = (uint32_t)s_tx_buf[s_tx_next];
     d->des1 = 0;
     d->des2 = len & TDES2_B1L;
+    if (s_tx_date_next) {
+        d->des2 |= TDES2_TTSE;
+        s_tx_dated = (int)s_tx_next;
+    } else if (s_tx_dated == (int)s_tx_next) {
+        s_tx_dated = -1; /* never read, and lost now */
+    }
+    s_tx_date_next = false;
     __DMB();
     d->des3 = DES3_OWN | DES3_FD | DES3_LD | TDES3_CIC_FULL | len;
     s_tx_next = (s_tx_next + 1u) % ETH_TX_DESC;
@@ -304,17 +359,71 @@ void eth_tx_send(uint32_t len)
     g_eth_stats.tx_frames++;
 }
 
+void eth_tx_timestamp_next(void)
+{
+    s_tx_date_next = true;
+    s_tx_dated     = -1;
+}
+
+bool eth_tx_timestamp_get(int64_t *ns)
+{
+    if (s_tx_dated < 0) {
+        return false;
+    }
+    const eth_desc_t *d = &s_tx_desc[s_tx_dated];
+    uint32_t des3 = d->des3;
+    if (des3 & DES3_OWN) {
+        return false;
+    }
+    __DMB();
+    s_tx_dated = -1;
+    *ns = desc_date(d);
+    return (des3 & TDES3_WB_TTSS) != 0u;
+}
+
 /* --- Multicast filter --- */
 
-#define MCAST_SLOTS 3u
+#define MCAST_SLOTS 8u
+#define MCAST_EXACT 3u /* address registers of the MAC */
 
 static struct {
     uint8_t mac[6];
     uint8_t refs;
 } s_mcast[MCAST_SLOTS];
 
+/* The 6 upper bits of the CRC-32 of the address, as the MAC receives it */
+static uint32_t mcast_hash(const uint8_t mac[6])
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < 6u; i++) {
+        crc ^= mac[i];
+        for (uint32_t b = 0; b < 8u; b++) {
+            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
+        }
+    }
+    return __RBIT(~crc) >> 26;
+}
+
+static void mcast_apply_hash(void)
+{
+    uint32_t table[2] = { 0, 0 };
+    for (uint32_t i = MCAST_EXACT; i < MCAST_SLOTS; i++) {
+        if (s_mcast[i].refs != 0u) {
+            uint32_t h = mcast_hash(s_mcast[i].mac);
+            table[h >> 5] |= 1u << (h & 31u);
+        }
+    }
+    ETH->MACHT0R = table[0];
+    ETH->MACHT1R = table[1];
+    ETH->MACPFR  = (table[0] | table[1]) ? ETH_MACPFR_HPF | ETH_MACPFR_HMC : 0u;
+}
+
 static void mcast_apply(uint32_t slot)
 {
+    if (slot >= MCAST_EXACT) {
+        mcast_apply_hash();
+        return;
+    }
     const uint8_t *m = s_mcast[slot].mac;
     volatile uint32_t *hr = &ETH->MACA1HR + 2u * slot;
     volatile uint32_t *lr = &ETH->MACA1LR + 2u * slot;

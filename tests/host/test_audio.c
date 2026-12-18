@@ -45,6 +45,10 @@ typedef struct {
     uint32_t latency;
     uint32_t margin;
     double   clock_err;   /* board timer error in ppm, calibrated within 20 ppm */
+    double   media_from, media_to; /* PTP time available, seconds; 0, 0: never */
+    double   media_noise_us;
+    uint32_t media_offset; /* error of the timestamps, samples */
+    double   media_step_at; /* the time is set 100 samples forward */
 } scenario_t;
 
 typedef struct {
@@ -52,6 +56,7 @@ typedef struct {
     double   max_step;    /* largest output step, full scale = 1 */
     double   lat_min, lat_max; /* capture to DAC, ms, second half of the run */
     uint32_t late_concealed;   /* concealed in the second half */
+    double   end_phase;        /* output time of the last sample - its timestamp, ms */
 } result_t;
 
 typedef struct {
@@ -145,7 +150,12 @@ static result_t run(const scenario_t *s)
             rtp_packet_t p;
             CHECK(rtp_parse(d->data, d->len, &p), "parse");
             double frac = (d->at - t) / period;
-            jb_rx(&jb, &p, rd, (float)(frac < 0 ? 0 : frac));
+            bool   ptp = d->at > s->media_from && d->at < s->media_to;
+            double now = (d->at + (2.0 * rnd() - 1.0) * s->media_noise_us * 1e-6) * FS +
+                         (s->media_step_at > 0 && d->at > s->media_step_at ? 100.0 : 0.0);
+            jb_media_t media = { ts0 + s->media_offset + (uint32_t)floor(now),
+                                 (float)(now - floor(now)) };
+            jb_rx(&jb, &p, rd, (float)(frac < 0 ? 0 : frac), ptp ? &media : NULL);
         }
 
         /* the DMA consumes cell rd at the end of the period */
@@ -166,6 +176,7 @@ static result_t run(const scenario_t *s)
             double lat = (t + 1.0 / FS - (double)(uint32_t)(ts - ts0) / fs_tx) * 1e3;
             if (lat < r.lat_min) r.lat_min = lat;
             if (lat > r.lat_max) r.lat_max = lat;
+            r.end_phase = lat;
         }
 
         if (rd % TICK == 0) { /* half / full transfer interrupt of the ARR DMA */
@@ -311,6 +322,51 @@ int main(void)
     r = run(&(scenario_t){ "sender restart", 12, 50, 50, 0, 0, 0, 0, 10, 40, 48, 12 });
     CHECK(r.snap.stats.resyncs == 1 && r.snap.resync_last == JB_RESYNC_SSRC, "ssrc resync");
     CHECK(r.late_concealed == 0, "must recover");
+
+    /* --- media clock --- */
+    static const scenario_t ptp[] = {
+        { "ptp 250us",         12, 0,  50, 0, 0, 0, 0, 0, 40, 48, 12, 0, 0, 41, 0.5 },
+        { "ptp board +1.6%",   12, 0,  50, 0, 0, 0, 0, 0, 40, 48, 12, 16000, 0, 41, 0.5 },
+        { "ptp jitter 400us",  12, 0, 400, 0, 0, 0, 0, 0, 40, 48, 12, 500, 0, 41, 0.5 },
+        { "ptp noise 10us",    12, 0,  50, 0, 0, 0, 0, 0, 40, 48, 12, 0, 0, 41, 10 },
+        { "ptp 1ms, lat 2ms",  48, 0, 300, 0, 0, 0, 0, 0, 40, 96, 12, 0, 0, 41, 0.5 },
+    };
+    for (size_t i = 0; i < sizeof(ptp) / sizeof(ptp[0]); i++) {
+        const scenario_t *s = &ptp[i];
+        r = run(s);
+        double want = s->latency / 48.0, tol = s->media_noise_us > 5 ? 0.005 : 0.002;
+        CHECK(r.snap.on_media, "must follow the media clock");
+        CHECK(fabs(r.lat_min - want) < tol && fabs(r.lat_max - want) < tol, "latency must be exact");
+        CHECK(r.snap.stats.concealed == 0 && r.snap.stats.resyncs == 0, "must play without gap");
+    }
+
+    r = run(&(scenario_t){ "ptp, other timestamps", 12, 50, 50, 0, 0, 0, 0, 0, 40, 48, 12, 0,
+                           0, 41, 0.5, 123456789 });
+    CHECK(!r.snap.on_media && r.snap.media_seen, "unrelated timestamps: adaptive");
+    CHECK(r.snap.stats.concealed == 0 && r.snap.stats.resyncs == 0, "without any effect");
+
+    r = run(&(scenario_t){ "ptp, 1ms lat 1ms", 48, 0, 50, 0, 0, 0, 0, 0, 40, 48, 12, 0, 0, 41, 0.5 });
+    CHECK(!r.snap.on_media && r.snap.media_lead < 4 && r.snap.media_lead > -8, "latency too short: adaptive");
+    CHECK(r.snap.stats.concealed == 0 && r.snap.stats.resyncs == 0, "without any effect");
+
+    r = run(&(scenario_t){ "ptp from 10 to 15 s", 12, 0, 50, 0, 0, 0, 0, 0, 40, 48, 12, 0, 10, 15, 0.5 });
+    CHECK(!r.snap.on_media && r.snap.stats.resyncs <= 1, "ptp lost: adaptive, no resync");
+    CHECK(r.late_concealed == 0 && r.max_step < 0.12, "ptp lost: no gap");
+
+    r = run(&(scenario_t){ "ptp from 10 s", 12, 0, 50, 0, 0, 0, 0, 0, 40, 48, 12, 0, 10, 41, 0.5 });
+    CHECK(r.snap.on_media && fabs(r.end_phase - 1.0) < 0.002, "ptp found while playing");
+
+    r = run(&(scenario_t){ "ptp time set", 12, 0, 50, 0, 0, 0, 0, 0, 40, 192, 12, 0, 0, 41, 0.5, 0, 15 });
+    CHECK(r.snap.on_media && r.snap.stats.resyncs == 1 &&
+          r.snap.resync_last == JB_RESYNC_MEDIA, "ptp time set: one resync");
+    CHECK(r.late_concealed == 0, "must recover");
+
+    r = run(&(scenario_t){ "ptp, loss 1%", 12, 0, 50, 0.01, 0, 0, 0, 0, 40, 48, 12, 0, 0, 41, 0.5 });
+    CHECK(r.snap.on_media && r.snap.stats.resyncs == 0, "loss must not resync");
+
+    r = run(&(scenario_t){ "ptp, sender drifts", 12, -100, 50, 0, 0, 0, 0, 0, 40, 48, 12, 0, 0, 41, 0.5 });
+    CHECK(!r.snap.on_media && r.late_concealed == 0, "sender without ptp: adaptive in the end");
+    CHECK(r.snap.stats.resyncs == 1 && r.snap.stats.concealed < 1000, "and quickly");
 
     printf(failures ? "%d check(s) FAILED\n" : "all tests passed\n", failures);
     return failures != 0;

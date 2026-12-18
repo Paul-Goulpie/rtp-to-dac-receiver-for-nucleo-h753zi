@@ -8,6 +8,7 @@
 #include "clock_cal.h"
 #include "evlog.h"
 #include "prof.h"
+#include "ptp.h"
 #include "stm32h7xx_ll_dmamux.h"
 
 #define TICK          AUDIO_TICK_SAMPLES
@@ -45,6 +46,7 @@ static struct {
     uint32_t rd;       /* absolute read position, extended from NDTR */
     uint32_t cal_seen; /* last clock measurement applied */
     uint32_t volume;
+    uint32_t media_offset;
 } s_ch[AUDIO_CHANNELS];
 
 /*
@@ -238,21 +240,33 @@ void audio_rx(uint32_t ch, const rtp_packet_t *pkt)
     jb_t    *jb  = &s_ch[ch].jb;
     uint32_t key = audio_lock();
 
-    /* Coherent sample index and phase within the sample */
-    uint32_t rd, cnt;
+    /* Coherent sample index, phase within the sample and media clock */
+    uint32_t          rd, cnt;
+    const jb_media_t *media = NULL;
+#if PTP_ENABLED
+    jb_media_t now;
+#endif
     do {
         rd  = read_position(ch);
         cnt = s_hw[ch].tim->CNT;
+#if PTP_ENABLED
+        media = ptp_media_clock(&now.ts, &now.frac) ? &now : NULL;
+#endif
     } while (read_position(ch) != rd);
+#if PTP_ENABLED
+    now.ts += s_ch[ch].media_offset;
+#endif
 
     bool     was_active  = jb->active;
+    bool     was_media   = was_active && jb->on_media;
     uint32_t was_resyncs = jb->stats.resyncs;
     float    was_margin  = jb->margin_f;
-    jb_rx(jb, pkt, rd, (float)cnt * (1.0f / (float)AUDIO_PERIOD_NOM));
+    jb_rx(jb, pkt, rd, (float)cnt * (1.0f / (float)AUDIO_PERIOD_NOM), media);
     bool        started = !was_active && s_ch[ch].jb.active;
     bool        resync  = jb->stats.resyncs != was_resyncs;
     jb_resync_t reason  = jb->resync_last;
     uint32_t    len     = jb->packet_len;
+    bool        on_media = jb->on_media;
 
     audio_unlock(key);
 
@@ -261,6 +275,22 @@ void audio_rx(uint32_t ch, const rtp_packet_t *pkt)
     } else if (resync) {
         ev_log_channel(EV_RESYNC, ch + 1u, (uint32_t)reason, (uint32_t)(int32_t)was_margin);
     }
+    if (on_media != was_media) {
+        ev_log_channel(on_media ? EV_CLOCK_PTP : EV_CLOCK_ADAPTIVE, ch + 1u, 0, 0);
+    }
+}
+
+void audio_set_media_offset(uint32_t ch, uint32_t offset)
+{
+    uint32_t key = audio_lock();
+    s_ch[ch].media_offset = offset;
+    jb_realign(&s_ch[ch].jb);
+    audio_unlock(key);
+}
+
+uint32_t audio_get_media_offset(uint32_t ch)
+{
+    return s_ch[ch].media_offset;
 }
 
 void audio_set_latency(uint32_t ch, uint32_t latency, uint32_t margin_min)
