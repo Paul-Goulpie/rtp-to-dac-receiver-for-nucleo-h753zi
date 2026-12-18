@@ -119,8 +119,9 @@ static void eth_rx_task(void *arg)
     (void)arg;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        uint32_t irq = s_irq_cycles; /* first: an interrupt may come in between */
         s_frame_start = cycles();
-        prof_add(PROF_IRQ_TO_TASK, s_frame_start - s_irq_cycles);
+        prof_add(PROF_IRQ_TO_TASK, s_frame_start - irq);
 
         uint8_t *data;
         uint32_t len;
