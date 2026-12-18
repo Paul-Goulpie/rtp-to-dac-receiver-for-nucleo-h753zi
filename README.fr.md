@@ -10,15 +10,17 @@ et récepteur est mesurée et compensée localement.
 - Horloge d'échantillonnage ajustée par un **sigma-delta sur la période du timer,
   à chaque échantillon, par DMA** : ni rééchantillonnage, ni interruption par
   échantillon
+- Horloge de la carte mesurée par rapport au quartz 32 kHz : le HSE de la Nucleo
+  n'est pas un quartz, et s'écarte de 1,6 %
 - Réception zéro copie, du tampon DMA Ethernet au ring audio
 - Shell de debug sur le port série de la ST-LINK (115200 bauds)
 - FreeRTOS, lwIP, registres CMSIS. Ni projet CubeMX, ni HAL
 - Makefile simple, OpenOCD et GDB
 
-> **État.** Le cœur audio est testé sur PC, et le firmware complet sur une carte
-> émulée (Renode). Il n'a **pas encore tourné sur une vraie carte** : voir
-> [Tests](docs/fr/tests.md) pour ce que cela couvre et pour la liste de
-> vérifications au premier démarrage.
+> **État.** Testé sur une NUCLEO-H753ZI (révision V) avec un émetteur GStreamer en
+> liaison Ethernet directe : 1,00 ms, rien de perdu ni de masqué en 40 s de
+> multicast, environ 4 % de CPU. Le signal analogique sur PA4 n'a pas été mesuré.
+> Détails et résultats : [Tests](docs/fr/tests.md).
 
 ## Démarrage rapide
 

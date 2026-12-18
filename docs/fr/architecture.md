@@ -45,6 +45,7 @@ aligné à gauche garde les 12 bits de poids fort : aucune conversion à faire.
 | 1 | tick audio, au-dessus de la limite FreeRTOS : le noyau ne le retarde jamais |
 | 5 | `configMAX_SYSCALL_INTERRUPT_PRIORITY` |
 | 6 | Ethernet |
+| 7 | TIM16, capture du quartz 32 kHz |
 | 8 | UART et son DMA |
 
 | Tâche | Priorité | Rôle |
@@ -66,9 +67,26 @@ HSE 8 MHz → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
 ne demande que le niveau de tension 1 et fonctionne donc sur toutes les révisions
 du composant (480 MHz exige la révision V).
 
+### Le HSE n'est pas un quartz
+
+Sur la Nucleo, les 8 MHz viennent de la ST-LINK. Sur la carte d'essai, cette horloge
+avance de 1,6 % (+16000 ppm) et varie jusqu'à 400 ppm entre deux fenêtres de 125 ms.
+Une boucle de correction fondée sur les seuls paquets ne peut pas suivre.
+
+La référence est donc le quartz 32,768 kHz (LSE). TIM16 capture ses fronts avec
+l'horloge qui pilote aussi TIM6. Toutes les 4 ms, le tick audio convertit la durée
+mesurée en période pour 0 ppm. Les fenêtres se suivent sans trou, donc les erreurs
+ne s'accumulent pas : il reste la variation pendant le retard de la mesure, soit
+quelques microsecondes.
+
+La boucle ci-dessous ne voit plus que l'écart entre deux quartz. Tout le reste
+utilise l'horloge brute : les dates de `log` et les délais FreeRTOS sont faux de
+1,6 %. Sans LSE, la période nominale est utilisée et la boucle ne peut pas
+s'accrocher sur cette carte.
+
 ## Récupération d'horloge
 
-Les deux quartz diffèrent d'environ 100 ppm au plus, soit 4,8 échantillons par
+L'émetteur et le LSE diffèrent d'environ 100 ppm au plus, soit 4,8 échantillons par
 seconde : sans correction, le buffer se vide ou déborde en quelques secondes.
 
 **Mesure.** Pour chaque paquet dans l'ordre, la *marge* est le temps restant entre

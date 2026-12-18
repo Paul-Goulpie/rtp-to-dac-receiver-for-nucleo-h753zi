@@ -43,6 +43,7 @@ the 12 most significant bits, so no conversion is needed.
 | 1 | audio tick, above the FreeRTOS limit: the kernel never delays it |
 | 5 | `configMAX_SYSCALL_INTERRUPT_PRIORITY` |
 | 6 | Ethernet |
+| 7 | TIM16, capture of the 32 kHz crystal |
 | 8 | UART and its DMA |
 
 | Task | Priority | Role |
@@ -63,9 +64,25 @@ HSE 8 MHz → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
 needs voltage scale 1 and therefore works on all silicon revisions (480 MHz
 requires revision V).
 
+### The HSE is not a crystal
+
+On the Nucleo, the 8 MHz come from the ST-LINK. On the test board this clock is
+1.6 % fast (+16000 ppm) and wanders by up to 400 ppm between two 125 ms windows.
+A correction loop based on the packets alone cannot follow that.
+
+The 32.768 kHz crystal (LSE) is therefore the reference. TIM16 captures its edges
+with the clock that also drives TIM6. Every 4 ms the audio tick turns the measured
+length into the period for 0 ppm. Windows follow each other without gap, so the
+errors do not accumulate: what remains is the wander during the delay of the
+measurement, a few microseconds.
+
+The loop below then only sees crystal against crystal. Everything else runs on the
+raw clock: `log` timestamps and FreeRTOS delays are 1.6 % off. Without LSE, the
+nominal period is used and the loop cannot lock on this board.
+
 ## Clock recovery
 
-The two crystals differ by up to about 100 ppm, i.e. 4.8 samples per second:
+The sender and the LSE differ by up to about 100 ppm, i.e. 4.8 samples per second:
 without correction, the buffer empties or overflows within seconds.
 
 **Measurement.** For each packet in sequence, the *margin* is the time left

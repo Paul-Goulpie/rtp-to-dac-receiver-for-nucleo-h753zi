@@ -9,15 +9,17 @@ and receiver is measured and compensated locally.
 - Unicast or **multicast** (IGMPv2), selected at run time
 - Sample clock adjusted by a **sigma-delta on the timer period, at every sample,
   by DMA**: no resampling, no interrupt per sample
+- Board clock measured against the 32 kHz crystal: the HSE of the Nucleo is not a
+  crystal, and is 1.6 % off
 - Zero-copy reception, from the Ethernet DMA buffer to the audio ring
 - Debug shell on the ST-LINK serial port (115200 baud)
 - FreeRTOS, lwIP, CMSIS registers. No CubeMX project, no HAL
 - Plain Makefile, OpenOCD and GDB
 
-> **Status.** The audio core is tested on the host, and the complete firmware on
-> an emulated board (Renode). It has **not been run on a real board yet**: see
-> [Testing](docs/en/testing.md) for what this covers and for the first
-> power-up checklist.
+> **Status.** Tested on a NUCLEO-H753ZI (silicon revision V) with a GStreamer
+> sender on a direct Ethernet link: 1.00 ms, nothing lost nor concealed in 40 s of
+> multicast, about 4 % CPU. The analog signal on PA4 has not been measured.
+> Details and results: [Testing](docs/en/testing.md).
 
 ## Quick start
 
