@@ -1,0 +1,19 @@
+// Replaces the stock TIM6 and DMA1 (see rtp-dac.resc) and adds DAC1.
+// The requests are wired directly, the DMAMUX is not modelled.
+audioDma: Miscellaneous.CircularDma @ sysbus 0x40020000
+    [0-7] -> nvic@[11-17, 47]
+
+sampleTimer: Miscellaneous.SampleTimer @ sysbus 0x40001000
+    frequency: 192000000
+    UpdateRequest -> audioDma@1
+    Trigger -> dac@0
+
+dac: Miscellaneous.RecordingDac @ sysbus 0x40007400
+    DmaRequest -> audioDma@0
+
+// RTP source on the emulated network (the address is a placeholder)
+sender: Miscellaneous.RtpSender @ sysbus 0x5F000000
+
+// Missing in the stock platform: UART reception through the DMAMUX
+usart3:
+    ReceiveDmaRequest -> dmamux1@45
