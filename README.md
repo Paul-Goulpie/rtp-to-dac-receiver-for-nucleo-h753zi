@@ -61,8 +61,14 @@ gst-launch-1.0 audiotestsrc is-live=true freq=440 samplesperbuffer=12 ! \
 In multicast, type `rtp multicast 239.1.2.3 5004` in the shell and send to:
 
 ```bash
-  udpsink host=239.1.2.3 port=5004 auto-multicast=true ttl-mc=1
+  udpsink host=239.1.2.3 port=5004 auto-multicast=true ttl-mc=1 \
+    multicast-iface=<PC interface>
 ```
+
+`multicast-iface` is the PC network interface on the board's side (`ip -br addr`).
+Without it, multicast follows the default route: on a PC that also has Wi-Fi, the
+stream may leave through the Wi-Fi and never reach the board. To check:
+`ip route get 239.1.2.3`.
 
 For the second channel, put its number first: `rtp 2 multicast 239.1.2.4 5004`. Both
 channels may use the same port, or even play the same stream.

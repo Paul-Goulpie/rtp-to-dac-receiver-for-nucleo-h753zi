@@ -62,8 +62,14 @@ gst-launch-1.0 audiotestsrc is-live=true freq=440 samplesperbuffer=12 ! \
 En multicast, taper `rtp multicast 239.1.2.3 5004` dans le shell et émettre vers :
 
 ```bash
-  udpsink host=239.1.2.3 port=5004 auto-multicast=true ttl-mc=1
+  udpsink host=239.1.2.3 port=5004 auto-multicast=true ttl-mc=1 \
+    multicast-iface=<interface du PC>
 ```
+
+`multicast-iface` est l'interface réseau du PC située du côté de la carte
+(`ip -br addr`). Sans elle, le multicast suit la route par défaut : sur un PC qui a
+aussi du Wi-Fi, le flux peut partir en Wi-Fi et ne jamais atteindre la carte. Pour
+vérifier : `ip route get 239.1.2.3`.
 
 Pour le second canal, mettre son numéro en premier : `rtp 2 multicast 239.1.2.4 5004`.
 Les deux canaux peuvent utiliser le même port, et même jouer le même flux.
