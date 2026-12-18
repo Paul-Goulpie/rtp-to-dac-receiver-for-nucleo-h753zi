@@ -34,6 +34,9 @@ NUCLEO-H753ZI revision V, GStreamer sender on a PC, direct 100 Mbit/s link:
 The latency is the one computed by the firmware, network transit excluded. The
 lowest margin seen was 323 µs out of 729. Clock correction: -23 ppm, ±1.5.
 
+These runs used the ST-LINK clock (`CLOCK=hse`). The multicast 250 µs case was run
+again for 30 s with the internal oscillator, now the default: 1.00 ms, 0 / 0 / 0.
+
 | Stage | Average | Maximum |
 |-------|---------|---------|
 | interrupt to task | 1.4 µs | 3.7 µs |

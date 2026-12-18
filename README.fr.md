@@ -10,8 +10,8 @@ et récepteur est mesurée et compensée localement.
 - Horloge d'échantillonnage ajustée par un **sigma-delta sur la période du timer,
   à chaque échantillon, par DMA** : ni rééchantillonnage, ni interruption par
   échantillon
-- Horloge de la carte mesurée par rapport au quartz 32 kHz : le HSE de la Nucleo
-  n'est pas un quartz, et s'écarte de 1,6 %
+- Horloge de la carte mesurée par rapport au quartz 32 kHz : ni l'oscillateur
+  interne ni l'horloge de la ST-LINK ne sont assez précis
 - Réception zéro copie, du tampon DMA Ethernet au ring audio
 - Shell de debug sur le port série de la ST-LINK (115200 bauds)
 - FreeRTOS, lwIP, registres CMSIS. Ni projet CubeMX, ni HAL

@@ -9,8 +9,8 @@ and receiver is measured and compensated locally.
 - Unicast or **multicast** (IGMPv2), selected at run time
 - Sample clock adjusted by a **sigma-delta on the timer period, at every sample,
   by DMA**: no resampling, no interrupt per sample
-- Board clock measured against the 32 kHz crystal: the HSE of the Nucleo is not a
-  crystal, and is 1.6 % off
+- Board clock measured against the 32 kHz crystal: neither the internal
+  oscillator nor the ST-LINK clock is accurate enough
 - Zero-copy reception, from the Ethernet DMA buffer to the audio ring
 - Debug shell on the ST-LINK serial port (115200 baud)
 - FreeRTOS, lwIP, CMSIS registers. No CubeMX project, no HAL

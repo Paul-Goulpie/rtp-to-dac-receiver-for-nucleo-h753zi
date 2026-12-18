@@ -35,6 +35,10 @@ NUCLEO-H753ZI révision V, émetteur GStreamer sur PC, liaison directe à 100 Mb
 La latence est celle calculée par le firmware, hors transit réseau. La plus petite
 marge observée est de 323 µs sur 729. Correction d'horloge : -23 ppm, ±1,5.
 
+Ces essais utilisaient l'horloge de la ST-LINK (`CLOCK=hse`). Le cas multicast 250 µs
+a été refait pendant 30 s avec l'oscillateur interne, désormais par défaut : 1,00 ms,
+0 / 0 / 0.
+
 | Étape | Moyenne | Maximum |
 |-------|---------|---------|
 | interruption vers tâche | 1,4 µs | 3,7 µs |

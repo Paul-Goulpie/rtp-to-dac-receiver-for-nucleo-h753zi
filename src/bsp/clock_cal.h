@@ -1,9 +1,9 @@
 /*
  * Measurement of the timer clock against the 32.768 kHz crystal (LSE).
  *
- * The 8 MHz HSE of the Nucleo comes from the ST-LINK and behaves like an RC
- * oscillator: 1.6 % fast on the board used for the tests, wandering by hundreds
- * of ppm within a second. TIM16 captures the LSE edges with the same clock as
+ * Neither PLL source is a crystal. On the board used for the tests, the HSI is
+ * 0.26 % fast and the HSE (ST-LINK clock) 1.6 %, both wandering by hundreds of
+ * ppm within seconds. TIM16 captures the LSE edges with the same clock as
  * the sample timer, so each 4 ms window gives the real length of a tick.
  */
 #ifndef CLOCK_CAL_H

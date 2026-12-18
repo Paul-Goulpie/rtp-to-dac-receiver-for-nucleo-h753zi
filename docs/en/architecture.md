@@ -58,17 +58,18 @@ Tasks mask the tick with `BASEPRI` for a few microseconds while they use it.
 
 ## Clocks
 
-HSE 8 MHz → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
+HSI 64 MHz / 8 → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
 
 192 MHz / 48 kHz = **4000 exactly**, so one timer step is 250 ppm. 384 MHz only
 needs voltage scale 1 and therefore works on all silicon revisions (480 MHz
 requires revision V).
 
-### The HSE is not a crystal
+### Neither source is a crystal
 
-On the Nucleo, the 8 MHz come from the ST-LINK. On the test board this clock is
-1.6 % fast (+16000 ppm) and wanders by up to 400 ppm between two 125 ms windows.
-A correction loop based on the packets alone cannot follow that.
+The PLL runs from the internal oscillator (HSI) by default. `make CLOCK=hse` selects
+the 8 MHz clock that the ST-LINK provides on the Nucleo. Both are thousands of ppm
+off and wander by hundreds of ppm: a correction loop based on the packets alone
+cannot follow that.
 
 The 32.768 kHz crystal (LSE) is therefore the reference. TIM16 captures its edges
 with the clock that also drives TIM6. Every 4 ms the audio tick turns the measured
@@ -76,20 +77,20 @@ length into the period for 0 ppm. Windows follow each other without gap, so the
 errors do not accumulate: what remains is the wander during the delay of the
 measurement, a few microseconds.
 
-`make CLOCK=hsi` uses the internal 64 MHz oscillator instead. Measured over 29 s on
-the test board, at room temperature, against the LSE:
+Both sources measured over 29 s on the test board, at room temperature, against the
+LSE:
 
 | Source | Mean error | Range | Allan deviation, 4 ms / 125 ms / 1 s |
 |--------|-----------|-------|--------------------------------------|
 | HSE (ST-LINK) | +16685 ppm | 15645 to 17923 | 128 / 136 / 141 ppm |
 | HSI | +2555 ppm | 2019 to 2997 | 60 / 57 / 58 ppm |
 
-The HSI is about twice as stable, but still needs the LSE. Once corrected, both give
-the same audio result (three 30 s runs each).
+The HSI is about twice as stable and does not depend on the ST-LINK, hence the
+default. Once corrected, both give the same audio result (three 30 s runs each).
 
 The loop below then only sees crystal against crystal. Everything else runs on the
-raw clock: `log` timestamps and FreeRTOS delays are 1.6 % off (0.26 % with HSI). Without LSE, the
-nominal period is used and the loop cannot lock on this board.
+raw clock: `log` timestamps and FreeRTOS delays are 0.26 % off (1.6 % with HSE).
+Without LSE, the nominal period is used and the loop cannot lock on this board.
 
 ## Clock recovery
 

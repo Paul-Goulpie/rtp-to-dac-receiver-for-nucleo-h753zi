@@ -3,8 +3,8 @@
 #include "app_config.h"
 
 /*
- * HSE 8 MHz (ST-LINK MCO), or HSI 64 MHz / 8 (make CLOCK=hsi) -> PLL1 x96 /2 -> 384 MHz CPU, 192 MHz AXI/AHB,
- * 96 MHz APB. The APB1 timers run at 192 MHz, an exact multiple of 48 kHz.
+ * HSI 64 MHz / 8, or HSE 8 MHz from the ST-LINK (make CLOCK=hse) -> PLL1 x96 /2
+ * -> 384 MHz CPU, 192 MHz AXI/AHB, 96 MHz APB. The APB1 timers run at 192 MHz, an exact multiple of 48 kHz.
  *
  * 384 MHz only needs voltage scale 1, so it is valid on every silicon
  * revision (480 MHz requires revision V and VOS0).

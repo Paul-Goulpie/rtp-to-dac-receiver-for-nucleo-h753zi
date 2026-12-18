@@ -61,17 +61,18 @@ elles l'utilisent.
 
 ## Horloges
 
-HSE 8 MHz → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
+HSI 64 MHz / 8 → PLL1 → CPU 384 MHz, AHB 192 MHz, APB 96 MHz, timers 192 MHz.
 
 192 MHz / 48 kHz = **4000 exactement**, donc un pas de timer vaut 250 ppm. 384 MHz
 ne demande que le niveau de tension 1 et fonctionne donc sur toutes les révisions
 du composant (480 MHz exige la révision V).
 
-### Le HSE n'est pas un quartz
+### Aucune des deux sources n'est un quartz
 
-Sur la Nucleo, les 8 MHz viennent de la ST-LINK. Sur la carte d'essai, cette horloge
-avance de 1,6 % (+16000 ppm) et varie jusqu'à 400 ppm entre deux fenêtres de 125 ms.
-Une boucle de correction fondée sur les seuls paquets ne peut pas suivre.
+Le PLL utilise par défaut l'oscillateur interne (HSI). `make CLOCK=hse` sélectionne
+l'horloge de 8 MHz que la ST-LINK fournit sur la Nucleo. Les deux s'écartent de
+milliers de ppm et varient de centaines de ppm : une boucle de correction fondée sur
+les seuls paquets ne peut pas suivre.
 
 La référence est donc le quartz 32,768 kHz (LSE). TIM16 capture ses fronts avec
 l'horloge qui pilote aussi TIM6. Toutes les 4 ms, le tick audio convertit la durée
@@ -79,21 +80,22 @@ mesurée en période pour 0 ppm. Les fenêtres se suivent sans trou, donc les er
 ne s'accumulent pas : il reste la variation pendant le retard de la mesure, soit
 quelques microsecondes.
 
-`make CLOCK=hsi` utilise à la place l'oscillateur interne à 64 MHz. Mesures sur 29 s,
-sur la carte d'essai, à température ambiante, par rapport au LSE :
+Mesures des deux sources sur 29 s, sur la carte d'essai, à température ambiante, par
+rapport au LSE :
 
 | Source | Erreur moyenne | Plage | Écart d'Allan, 4 ms / 125 ms / 1 s |
 |--------|----------------|-------|------------------------------------|
 | HSE (ST-LINK) | +16685 ppm | 15645 à 17923 | 128 / 136 / 141 ppm |
 | HSI | +2555 ppm | 2019 à 2997 | 60 / 57 / 58 ppm |
 
-Le HSI est environ deux fois plus stable, mais a toujours besoin du LSE. Une fois
-corrigés, les deux donnent le même résultat audio (trois essais de 30 s chacun).
+Le HSI est environ deux fois plus stable et ne dépend pas de la ST-LINK, d'où ce
+choix par défaut. Une fois corrigés, les deux donnent le même résultat audio (trois
+essais de 30 s chacun).
 
 La boucle ci-dessous ne voit plus que l'écart entre deux quartz. Tout le reste
 utilise l'horloge brute : les dates de `log` et les délais FreeRTOS sont faux de
-1,6 % (0,26 % avec le HSI). Sans LSE, la période nominale est utilisée et la boucle ne peut pas
-s'accrocher sur cette carte.
+0,26 % (1,6 % avec le HSE). Sans LSE, la période nominale est utilisée et la boucle
+ne peut pas s'accrocher sur cette carte.
 
 ## Récupération d'horloge
 
