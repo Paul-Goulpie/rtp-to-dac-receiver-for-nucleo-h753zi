@@ -12,17 +12,26 @@
 /*
  * Cell state: bits 1..0 = kind, bits 7..2 = fade-in samples left after this
  * cell. The latter allows a late packet to resume a fade already in progress.
+ * Synthetic samples come from a decoder that hides a loss: they are played as real
+ * ones, but counted as concealed.
  */
 #define CELL_EMPTY 0u
 #define CELL_REAL  1u
 #define CELL_FILL  2u /* concealment */
+#define CELL_SYNTH 3u /* synthetic samples */
 #define CELL_KIND(c) ((c) & 3u)
-#define CELL_RAMP(c) ((uint32_t)(c) >> 2)
+#define RAMP_SYNTH 63u /* instead of the count, to recognize them after playback */
+
+static inline uint32_t cell_ramp(uint32_t c)
+{
+    return c >> 2 == RAMP_SYNTH ? 0u : c >> 2;
+}
 
 #define HORIZON_EXTRA   4u    /* finalized cells beyond the next tick */
-#define TIMEOUT_MS      100u  /* silence after which the stream is stopped */
+#define TIMEOUT_MS      100u  /* silence after which the stream is stopped, */
+#define TIMEOUT_PACKETS 4u    /* at least this number of packets */
 #define LATE_RESYNC_MS  10u   /* sustained lateness before a resync */
-#define LEVEL_ERR_MAX   64.0f /* samples */
+#define LEVEL_ERR_MAX   64.0f /* samples, or half of the target if it is more */
 #define MARGIN_FLOOR    2.0f  /* samples */
 #define MEDIA_ERR_MAX   8.0f  /* samples: beyond, jump instead of sliding */
 #define MEDIA_AGREE_S   2u    /* before leaving the adaptive mode */
@@ -70,9 +79,10 @@ static void set_ppm(jb_t *jb, float ppm)
 
 static void update_target(jb_t *jb)
 {
-    int32_t t = (int32_t)jb->latency - (int32_t)(jb->packet_len + JB_PIPELINE);
-    if (t < (int32_t)jb->margin_min) {
-        t = (int32_t)jb->margin_min;
+    int32_t t   = (int32_t)jb->latency - (int32_t)(jb->packet_len + JB_PIPELINE);
+    int32_t min = (int32_t)(jb->margin_min + jb->decode_len);
+    if (t < min) {
+        t = min;
     }
     jb->target = (float)t;
 }
@@ -102,7 +112,7 @@ JB_HOT static void finalize(jb_t *jb, uint32_t end)
             ring_put(jb, pos, jb->last);
             jb->ramp = 0;
             *cell = CELL_REAL;
-        } else if (CELL_KIND(*cell) == CELL_REAL) {
+        } else if (CELL_KIND(*cell) == CELL_REAL || CELL_KIND(*cell) == CELL_SYNTH) {
             int32_t v = jb->pcm[pos & JB_MASK];
             if (jb->ramp != 0u) {
                 jb->fade = (jb->fade * 15) / 16;
@@ -112,7 +122,8 @@ JB_HOT static void finalize(jb_t *jb, uint32_t end)
             }
             ring_put(jb, pos, v);
             jb->last = v;
-            *cell = (uint8_t)(CELL_REAL | (jb->ramp << 2));
+            *cell = (uint8_t)(CELL_KIND(*cell) == CELL_REAL ? CELL_REAL | (jb->ramp << 2)
+                                                            : CELL_SYNTH | (RAMP_SYNTH << 2));
         } else {
             jb->last = (jb->last * 15) / 16;
             jb->fade = jb->last;
@@ -133,7 +144,7 @@ static void rewind_to(jb_t *jb, uint32_t pos)
     jb->walk = pos;
     jb->last = ring_get(jb, pos - 1u);
     jb->fade = jb->last;
-    jb->ramp = CELL_RAMP(jb->cell[(pos - 1u) & JB_MASK]);
+    jb->ramp = cell_ramp(jb->cell[(pos - 1u) & JB_MASK]);
     finalize(jb, end);
 }
 
@@ -178,7 +189,7 @@ static int32_t media_offset(const jb_t *jb, const jb_media_t *m, uint32_t ts, ui
 /* Can a packet with this margin be played? */
 static bool media_fits(const jb_t *jb, int32_t lead)
 {
-    return lead >= (int32_t)JB_GUARD + 2 && lead + (int32_t)jb->packet_len <= (int32_t)JB_MAX_AHEAD;
+    return lead >= (int32_t)(JB_GUARD + 2u + jb->decode_len) && lead + (int32_t)jb->packet_len <= (int32_t)JB_MAX_AHEAD;
 }
 
 /*
@@ -202,9 +213,12 @@ static void resync(jb_t *jb, jb_resync_t reason, uint32_t ts, uint32_t rd, float
     float margin = (float)(int32_t)(ts - offset - rd);
     release_played(jb, rd);
 
-    for (uint32_t i = JB_GUARD; i <= JB_MAX_AHEAD; i++) {
-        jb->cell[(rd + i) & JB_MASK] = CELL_EMPTY;
+    /* Only what has been written, or finalized: the rest is empty already */
+    uint32_t end = (int32_t)(jb->filled - jb->walk) > 0 ? jb->filled : jb->walk;
+    for (uint32_t pos = rd + JB_GUARD; (int32_t)(end - pos) > 0; pos++) {
+        jb->cell[pos & JB_MASK] = CELL_EMPTY;
     }
+    jb->filled = rd;
     rewind_to(jb, rd + JB_GUARD);
 
     jb->ts_offset  = offset;
@@ -268,7 +282,7 @@ static void select_clock(jb_t *jb, uint32_t ts, uint32_t rd, float frac, const j
 static void clock_recovery(jb_t *jb, float margin, const float *phase, uint32_t elapsed)
 {
     float fs = (float)jb->fs_hz;
-    float dt = clampf((float)elapsed / fs, 0.0f, 0.05f);
+    float dt = clampf((float)elapsed / fs, 0.0f, 0.1f);
 
     float d = fabsf(margin - jb->margin);
     jb->jitter += (d - jb->jitter) * (1.0f / 16.0f);
@@ -296,11 +310,14 @@ static void clock_recovery(jb_t *jb, float margin, const float *phase, uint32_t 
     set_ppm(jb, clampf(kp * err + jb->integ, -PPM_MAX, PPM_MAX));
 }
 
-void jb_init(jb_t *jb, uint16_t *ring, uint32_t fs_hz, uint32_t period_nom,
+void jb_init(jb_t *jb, uint16_t *ring, jb_store_t *store, uint32_t fs_hz, uint32_t period_nom,
              uint32_t tick_samples)
 {
     memset(jb, 0, sizeof(*jb));
+    memset(store, 0, sizeof(*store));
     jb->ring       = ring;
+    jb->pcm        = store->pcm;
+    jb->cell       = store->cell;
     jb->fs_hz      = fs_hz;
     jb->period_nom = period_nom;
     jb->period_base = period_nom << 16;
@@ -319,21 +336,20 @@ void jb_init(jb_t *jb, uint16_t *ring, uint32_t fs_hz, uint32_t period_nom,
     finalize(jb, 2u * tick_samples + HORIZON_EXTRA);
 }
 
-void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac, const jb_media_t *media)
+bool jb_arrival(jb_t *jb, const rtp_packet_t *pkt, uint32_t n, uint32_t decode_len, uint32_t rd,
+                float frac, const jb_media_t *media, bool *in_order)
 {
-    uint32_t n = pkt->payload_len / 2u;
-
     if (n == 0u || n > JB_MAX_PACKET) {
         jb->stats.malformed++;
-        return;
+        return false;
     }
     jb->stats.packets++;
     if (jb->tone_inc != 0u) {
-        return;
+        return false;
     }
 
     /* Sequence tracking (statistics only, placement relies on timestamps) */
-    bool in_order = true;
+    *in_order = true;
     if (!jb->active || pkt->ssrc != jb->ssrc) {
         jb->resync_req = jb->active ? JB_RESYNC_SSRC : JB_RESYNC_START;
         jb->ssrc       = pkt->ssrc;
@@ -345,15 +361,16 @@ void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac, const jb_
             jb->stats.lost += (uint32_t)delta;
             jb->seq_next = (uint16_t)(pkt->seq + 1u);
         } else {
-            in_order = false;
+            *in_order = false;
             jb->stats.reordered++;
         }
     }
     jb->active       = true;
     jb->last_rx      = rd;
     jb->payload_type = pkt->payload_type;
-    if (n != jb->packet_len) {
+    if (n != jb->packet_len || decode_len != jb->decode_len) {
         jb->packet_len = n;
+        jb->decode_len = decode_len;
         if (jb->resync_req == JB_RESYNC_NONE) {
             jb->resync_req = JB_RESYNC_USER;
         }
@@ -380,52 +397,93 @@ void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac, const jb_
         if (!jb->late_run) {
             jb->late_run   = true;
             jb->late_since = rd;
-            return;
+            return false;
         }
         if (rd - jb->late_since < jb->fs_hz * LATE_RESYNC_MS / 1000u) {
-            return;
+            return false;
         }
         resync(jb, JB_RESYNC_LATE, pkt->timestamp, rd, frac, media);
     }
     jb->late_run = false;
 
-    pos   = pkt->timestamp - jb->ts_offset;
-    ahead = (int32_t)(pos - rd);
-
-    /* Copy to the ring: L16 big-endian -> offset binary */
-    uint32_t i = ahead < (int32_t)JB_GUARD ? (uint32_t)((int32_t)JB_GUARD - ahead) : 0u;
-    uint32_t first = pos + i;
-    const uint8_t *p = pkt->payload + 2u * i;
-    bool written = false;
-    for (; i < n; i++, p += 2) {
-        uint32_t at = pos + i;
-        uint8_t *cell = &jb->cell[at & JB_MASK];
-        if (CELL_KIND(*cell) == CELL_REAL) {
-            continue; /* duplicate */
-        }
-        int32_t v = (int16_t)(uint16_t)(((uint32_t)p[0] << 8) | p[1]);
-        jb->pcm[at & JB_MASK] = (int16_t)((v * jb->gain_q15) >> 15);
-        *cell = CELL_REAL;
-        jb->stats.samples++;
-        written = true;
-    }
-    if (written) {
-        rewind_to(jb, first);
-        if (!in_order && jb->stats.lost != 0u) {
-            jb->stats.lost--; /* it was only reordered */
-        }
-    }
-
-    if (in_order) {
+    if (*in_order) {
+        pos         = pkt->timestamp - jb->ts_offset;
+        ahead       = (int32_t)(pos - rd);
         float phase = jb->on_media ? media_phase(jb, media, rd, frac) : 0.0f;
         clock_recovery(jb, (float)ahead - frac, jb->on_media ? &phase : NULL, pos - jb->last_write);
         jb->last_write = pos;
         /* On the media clock, the margin is what the network makes it */
-        if ((!jb->on_media && fabsf(jb->margin_f - jb->target) > LEVEL_ERR_MAX) ||
-            jb->margin_f < MARGIN_FLOOR) {
+        float err_max = fmaxf(LEVEL_ERR_MAX, 0.5f * jb->target);
+        if ((!jb->on_media && fabsf(jb->margin_f - jb->target) > err_max) ||
+            jb->margin_f < MARGIN_FLOOR + (float)jb->decode_len) {
             jb->resync_req = JB_RESYNC_LEVEL; /* applied on the next packet */
         }
     }
+    return true;
+}
+
+/* Samples come from one of the two pointers: 16-bit values, or L16 (big-endian) */
+static inline bool store(jb_t *jb, uint32_t ts, const int16_t *pcm, const uint8_t *be, uint32_t n,
+                         uint32_t kind, uint32_t rd)
+{
+    uint32_t pos   = ts - jb->ts_offset;
+    int32_t  ahead = (int32_t)(pos - rd);
+    if (ahead + (int32_t)n <= (int32_t)JB_GUARD || ahead + (int32_t)n > (int32_t)JB_MAX_AHEAD) {
+        return false;
+    }
+    uint32_t i = ahead < (int32_t)JB_GUARD ? (uint32_t)((int32_t)JB_GUARD - ahead) : 0u;
+    uint32_t first = pos + i;
+    bool written = false;
+    for (; i < n; i++) {
+        uint32_t at = pos + i;
+        uint8_t *cell = &jb->cell[at & JB_MASK];
+        if (CELL_KIND(*cell) == CELL_REAL || CELL_KIND(*cell) == CELL_SYNTH) {
+            continue; /* duplicate */
+        }
+        int32_t v = be != NULL ? (int16_t)(uint16_t)(((uint32_t)be[2u * i] << 8) | be[2u * i + 1u])
+                               : pcm[i];
+        jb->pcm[at & JB_MASK] = (int16_t)((v * jb->gain_q15) >> 15);
+        *cell = (uint8_t)kind;
+        jb->stats.samples += kind == CELL_REAL;
+        written = true;
+    }
+    if (written) {
+        if ((int32_t)(pos + n - jb->filled) > 0) {
+            jb->filled = pos + n;
+        }
+        rewind_to(jb, first);
+    }
+    return written;
+}
+
+void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac, const jb_media_t *media)
+{
+    uint32_t n = pkt->payload_len / 2u;
+    bool in_order;
+    if (!jb_arrival(jb, pkt, n <= JB_MAX_L16 ? n : 0u, 0, rd, frac, media, &in_order)) {
+        return;
+    }
+    if (store(jb, pkt->timestamp, NULL, pkt->payload, n, CELL_REAL, rd) && !in_order) {
+        jb_found(jb);
+    }
+}
+
+bool jb_write(jb_t *jb, uint32_t ts, const int16_t *pcm, uint32_t n, bool synthetic, uint32_t rd)
+{
+    return jb->active && jb->tone_inc == 0u &&
+           store(jb, ts, pcm, NULL, n, synthetic ? CELL_SYNTH : CELL_REAL, rd);
+}
+
+void jb_found(jb_t *jb)
+{
+    if (jb->stats.lost != 0u) {
+        jb->stats.lost--;
+    }
+}
+
+void jb_stop(jb_t *jb)
+{
+    jb->active = false;
 }
 
 JB_HOT bool jb_tick(jb_t *jb, uint32_t rd)
@@ -439,7 +497,14 @@ JB_HOT bool jb_tick(jb_t *jb, uint32_t rd)
     }
     finalize(jb, rd + jb->tick + HORIZON_EXTRA);
 
-    if (jb->active && rd - jb->last_rx > jb->fs_hz * TIMEOUT_MS / 1000u) {
+    if ((int32_t)(jb->filled - rd) < 0) {
+        jb->filled = rd; /* never too old to be compared */
+    }
+    uint32_t timeout = jb->fs_hz * TIMEOUT_MS / 1000u;
+    if (timeout < TIMEOUT_PACKETS * jb->packet_len) {
+        timeout = TIMEOUT_PACKETS * jb->packet_len;
+    }
+    if (jb->active && rd - jb->last_rx > timeout) {
         jb->active = false;
         timed_out  = true;
     }
@@ -485,8 +550,9 @@ uint32_t jb_history(const jb_t *jb, uint32_t rd, uint32_t *pos, int16_t *out, ui
     uint32_t n = 0;
     for (; n < max && *pos != rd; n++, (*pos)++) {
         out[n] = (int16_t)ring_get(jb, *pos);
-        /* The kind is cleared after playback, but only filled cells hold a full ramp */
-        concealed[n] = CELL_RAMP(jb->cell[*pos & JB_MASK]) == JB_RAMP;
+        /* The kind is cleared after playback, but only these cells hold such a ramp */
+        uint32_t ramp = (uint32_t)jb->cell[*pos & JB_MASK] >> 2;
+        concealed[n] = ramp == JB_RAMP || ramp == RAMP_SYNTH;
     }
     return n;
 }
@@ -500,11 +566,12 @@ void jb_snapshot(jb_t *jb, jb_snapshot_t *out, bool reset_extrema)
     out->ssrc         = jb->ssrc;
     out->payload_type = jb->payload_type;
     out->packet_len   = jb->packet_len;
+    out->decode_len   = jb->decode_len;
     out->latency_cfg  = jb->latency;
     out->margin_min   = jb->margin_min;
     out->on_media     = jb->active && jb->on_media;
     out->media_seen   = jb->media_seen;
-    out->media_lead   = jb->media_lead;
+    out->media_lead   = jb->media_lead - (int32_t)jb->decode_len;
     out->phase        = jb->phase_f;
     out->latency      = out->on_media ? (float)jb->latency + jb->phase_f
                                       : jb->margin_f + (float)(jb->packet_len + JB_PIPELINE);

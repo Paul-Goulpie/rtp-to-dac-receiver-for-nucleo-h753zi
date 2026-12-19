@@ -14,3 +14,7 @@
 	path = third_party/lwip
 	url = https://github.com/lwip-tcpip/lwip.git
 	shallow = true
+[submodule "third_party/opus"]
+	path = third_party/opus
+	url = https://github.com/xiph/opus.git
+	shallow = true

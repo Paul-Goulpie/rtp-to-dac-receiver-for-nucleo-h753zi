@@ -23,11 +23,26 @@
 #include "app_config.h"
 #include "jitter_buffer.h"
 
+typedef enum { CODEC_L16, CODEC_OPUS } codec_t;
+
 void audio_init(void);
+
+/* What the stream contains. Returns false if it is not in this build. */
+bool audio_set_codec(uint32_t ch, codec_t codec);
+codec_t audio_get_codec(uint32_t ch);
+const char *audio_codec_name(codec_t codec);
+bool audio_codec_parse(const char *name, codec_t *codec);
 
 /* Task context. Called for each RTP packet. */
 void audio_rx(uint32_t ch, const rtp_packet_t *pkt);
 
+/* For the decoding tasks: time before a sample is played, and decoded samples */
+int32_t audio_time_left(uint32_t ch, uint32_t ts);
+void audio_write(uint32_t ch, uint32_t ts, const int16_t *pcm, uint32_t n, bool synthetic,
+                 bool in_order);
+
+#define AUDIO_LATENCY_MAX_US 100000u
+#define AUDIO_MARGIN_MAX_US  50000u
 void audio_set_latency(uint32_t ch, uint32_t latency, uint32_t margin_min); /* samples */
 /*
  * RTP timestamp of the stream when the PTP time is 0 ("mediaclk:direct=" in its SDP

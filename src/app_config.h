@@ -24,6 +24,15 @@
 #define AUDIO_TICK_SAMPLES  12u                         /* 250 us control tick */
 #define AUDIO_LATENCY       48u /* packet + margin + DAC, samples (1 ms) */
 #define AUDIO_MARGIN_MIN    12u /* minimum arrival margin, samples (250 us) */
+#ifndef OPUS_ENABLED
+#define OPUS_ENABLED        1   /* make OPUS=0 removes it */
+#endif
+#ifndef AUDIO_CODEC1 /* at power-up: CODEC_L16 or CODEC_OPUS */
+#define AUDIO_CODEC1        CODEC_L16
+#endif
+#ifndef AUDIO_CODEC2
+#define AUDIO_CODEC2        CODEC_L16
+#endif
 #define AUDIO_VOLUME        87u /* %, keeps the buffered DAC in its linear range */
 
 #if (TIM_APB1_HZ % AUDIO_FS_HZ) != 0
@@ -57,11 +66,13 @@
 #define IRQ_PRIO_AUDIO      1u
 #define IRQ_PRIO_ETH        6u
 #define IRQ_PRIO_CLOCK_CAL  7u
+#define IRQ_PRIO_DECODE     7u
 #define IRQ_PRIO_CONSOLE    8u
 
 /* --- Task priorities (configMAX_PRIORITIES = 8) --- */
 #define TASK_PRIO_ETH_RX    6u
 #define TASK_PRIO_TCPIP     5u
+#define TASK_PRIO_DECODE    4u /* down to 2 for long Opus frames */
 #define TASK_PRIO_NETMGR    2u
 #define TASK_PRIO_SHELL     1u
 #define TASK_PRIO_WEB       1u

@@ -12,6 +12,8 @@ typedef enum {
     PROF_STACK,       /* eth_rx task running -> RTP callback (lwIP) */
     PROF_JITTER_BUF,  /* RTP parsing and ring write */
     PROF_AUDIO_TICK,  /* 250 us control interrupt */
+    PROF_DECODE,      /* one Opus packet, interruptions included */
+    PROF_HIDE,        /* one missing Opus packet, same */
     PROF_WEB_SEND,    /* web server sending, with the lwIP core lock held */
     PROF_COUNT
 } prof_stage_t;

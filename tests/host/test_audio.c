@@ -62,7 +62,7 @@ typedef struct {
 typedef struct {
     double   at;
     uint32_t len;
-    uint8_t  data[12 + 2 * JB_MAX_PACKET];
+    uint8_t  data[12 + 2 * JB_MAX_L16];
 } dgram_t;
 
 static double rnd(void)
@@ -91,11 +91,12 @@ static result_t run(const scenario_t *s)
 {
     static jb_t jb;
     static uint16_t ring[JB_SIZE];
+    static jb_store_t mem;
     static dgram_t q[MAXQ];
     uint32_t qh = 0, qt = 0;
 
     srand(1);
-    jb_init(&jb, ring, (uint32_t)FS, NOM, TICK);
+    jb_init(&jb, ring, &mem, (uint32_t)FS, NOM, TICK);
     jb_set_latency(&jb, s->latency, s->margin);
     const double tim_hz = TIM_HZ * (1.0 + s->clock_err * 1e-6);
     jb_set_period(&jb, (uint32_t)(NOM * 65536.0 * (1.0 + (s->clock_err ? s->clock_err + 20.0 : 0.0) * 1e-6)));
@@ -230,7 +231,8 @@ static void test_sigma_delta(void)
 {
     static jb_t jb;
     static uint16_t ring[JB_SIZE];
-    jb_init(&jb, ring, (uint32_t)FS, NOM, TICK);
+    static jb_store_t mem;
+    jb_init(&jb, ring, &mem, (uint32_t)FS, NOM, TICK);
     jb.period_q16 = (uint32_t)(NOM * 65536.0 * (1.0 - 37.5e-6));
     double sum = 0.0, worst = 0.0, ideal = jb.period_q16 / 65536.0;
     for (uint32_t i = 1; i <= 480000u; i++) {
@@ -247,7 +249,8 @@ static void test_tone(void)
 {
     static jb_t jb;
     static uint16_t ring[JB_SIZE];
-    jb_init(&jb, ring, (uint32_t)FS, NOM, TICK);
+    static jb_store_t mem;
+    jb_init(&jb, ring, &mem, (uint32_t)FS, NOM, TICK);
     jb_set_tone(&jb, 1000);
     const uint32_t start = jb.walk; /* already finalized silence */
     double err = 0.0;

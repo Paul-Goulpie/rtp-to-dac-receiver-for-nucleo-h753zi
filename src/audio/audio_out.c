@@ -1,5 +1,7 @@
 #include "audio_out.h"
 
+#include <string.h>
+
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -7,12 +9,14 @@
 #include "board.h"
 #include "clock_cal.h"
 #include "evlog.h"
+#include "opus_rx.h"
 #include "prof.h"
 #include "ptp.h"
 #include "stm32h7xx_ll_dmamux.h"
 
 #define TICK          AUDIO_TICK_SAMPLES
 #define PATTERN_LEN   (2u * TICK)
+#define WRITE_PART    120u /* samples */
 
 /* Streams 0 to 3: one interrupt status register, at these bit positions */
 #define FLAG_SHIFT(stream) ((const uint8_t[]){ 0, 6, 16, 22 }[stream])
@@ -39,6 +43,7 @@ static const hw_t s_hw[AUDIO_CHANNELS] = {
 };
 
 static uint16_t s_ring[AUDIO_CHANNELS][JB_SIZE] DMA_SECTION;
+static jb_store_t s_store[AUDIO_CHANNELS] AXI_SECTION;
 static uint16_t s_pattern[AUDIO_CHANNELS][PATTERN_LEN] DMA_SECTION;
 
 static struct {
@@ -47,6 +52,7 @@ static struct {
     uint32_t cal_seen; /* last clock measurement applied */
     uint32_t volume;
     uint32_t media_offset;
+    codec_t  codec;
 } s_ch[AUDIO_CHANNELS];
 
 /*
@@ -68,7 +74,7 @@ static inline void audio_unlock(uint32_t basepri)
     __set_BASEPRI(basepri);
 }
 
-/* Must run at least once per ring turn (21 ms), with the lock held. */
+/* Must run at least once per ring turn (341 ms), with the lock held. */
 static inline uint32_t read_position(uint32_t ch)
 {
     uint32_t index = (JB_SIZE - s_hw[ch].ring_dma->NDTR) & JB_MASK;
@@ -88,9 +94,10 @@ static void channel_init(uint32_t ch)
 {
     const hw_t *hw = &s_hw[ch];
 
-    jb_init(&s_ch[ch].jb, s_ring[ch], AUDIO_FS_HZ, AUDIO_PERIOD_NOM, TICK);
+    jb_init(&s_ch[ch].jb, s_ring[ch], &s_store[ch], AUDIO_FS_HZ, AUDIO_PERIOD_NOM, TICK);
     jb_set_latency(&s_ch[ch].jb, AUDIO_LATENCY, AUDIO_MARGIN_MIN);
     audio_set_volume(ch, AUDIO_VOLUME);
+    s_ch[ch].codec = ch == 0u ? AUDIO_CODEC1 : AUDIO_CODEC2;
     fill_pattern(ch, 0);
     fill_pattern(ch, 1);
 
@@ -125,6 +132,9 @@ static void channel_init(uint32_t ch)
 
 void audio_init(void)
 {
+#if OPUS_ENABLED
+    opus_rx_init();
+#endif
     static const IRQn_Type irqs[] = { DMA1_Stream0_IRQn, DMA1_Stream1_IRQn, DMA1_Stream2_IRQn,
                                       DMA1_Stream3_IRQn, TIM6_DAC_IRQn };
 
@@ -238,6 +248,12 @@ void TIM6_DAC_IRQHandler(void)
 void audio_rx(uint32_t ch, const rtp_packet_t *pkt)
 {
     jb_t    *jb  = &s_ch[ch].jb;
+#if OPUS_ENABLED
+    /* The codec may change before the lock: then this one is simply ignored */
+    uint32_t samples = s_ch[ch].codec == CODEC_OPUS
+                           ? opus_stream_samples(pkt->payload, pkt->payload_len) : 0u;
+    bool     push = false, in_order = false;
+#endif
     uint32_t key = audio_lock();
 
     /* Coherent sample index, phase within the sample and media clock */
@@ -261,7 +277,16 @@ void audio_rx(uint32_t ch, const rtp_packet_t *pkt)
     bool     was_media   = was_active && jb->on_media;
     uint32_t was_resyncs = jb->stats.resyncs;
     float    was_margin  = jb->margin_f;
-    jb_rx(jb, pkt, rd, (float)cnt * (1.0f / (float)AUDIO_PERIOD_NOM), media);
+    float frac = (float)cnt * (1.0f / (float)AUDIO_PERIOD_NOM);
+#if OPUS_ENABLED
+    if (s_ch[ch].codec == CODEC_OPUS) {
+        push = jb_arrival(jb, pkt, samples, opus_stream_time(samples, CPU_MHZ), rd, frac, media,
+                          &in_order);
+    } else
+#endif
+    {
+        jb_rx(jb, pkt, rd, frac, media);
+    }
     bool        started = !was_active && s_ch[ch].jb.active;
     bool        resync  = jb->stats.resyncs != was_resyncs;
     jb_resync_t reason  = jb->resync_last;
@@ -269,6 +294,17 @@ void audio_rx(uint32_t ch, const rtp_packet_t *pkt)
     bool        on_media = jb->on_media;
 
     audio_unlock(key);
+
+#if OPUS_ENABLED
+    if (push) {
+        /* The continuity of the timestamps is broken */
+        if (started || (resync && (reason == JB_RESYNC_SSRC || reason == JB_RESYNC_TS_JUMP ||
+                                   reason == JB_RESYNC_LATE))) {
+            opus_rx_restart(ch);
+        }
+        opus_rx_push(ch, pkt, samples, in_order);
+    }
+#endif
 
     if (started) {
         ev_log_channel(EV_STREAM_START, ch + 1u, pkt->ssrc, len);
@@ -278,6 +314,69 @@ void audio_rx(uint32_t ch, const rtp_packet_t *pkt)
     if (on_media != was_media) {
         ev_log_channel(on_media ? EV_CLOCK_PTP : EV_CLOCK_ADAPTIVE, ch + 1u, 0, 0);
     }
+}
+
+int32_t audio_time_left(uint32_t ch, uint32_t ts)
+{
+    uint32_t key  = audio_lock();
+    int32_t  left = jb_time_left(&s_ch[ch].jb, ts, read_position(ch));
+    audio_unlock(key);
+    return left;
+}
+
+void audio_write(uint32_t ch, uint32_t ts, const int16_t *pcm, uint32_t n, bool synthetic,
+                 bool in_order)
+{
+    bool written = false;
+    /* In short parts: the audio interrupts wait in the meantime */
+    for (uint32_t at = 0; at < n; at += WRITE_PART) {
+        uint32_t part = n - at < WRITE_PART ? n - at : WRITE_PART;
+        uint32_t key  = audio_lock();
+        written |= jb_write(&s_ch[ch].jb, ts + at, pcm + at, part, synthetic, read_position(ch));
+        audio_unlock(key);
+    }
+    if (written && !in_order) {
+        uint32_t key = audio_lock();
+        jb_found(&s_ch[ch].jb);
+        audio_unlock(key);
+    }
+}
+
+bool audio_set_codec(uint32_t ch, codec_t codec)
+{
+    if (codec == CODEC_OPUS && !OPUS_ENABLED) {
+        return false;
+    }
+    if (codec != s_ch[ch].codec) {
+        uint32_t key = audio_lock();
+        s_ch[ch].codec = codec;
+        jb_stop(&s_ch[ch].jb);
+        audio_unlock(key);
+    }
+    return true;
+}
+
+codec_t audio_get_codec(uint32_t ch)
+{
+    return s_ch[ch].codec;
+}
+
+static const char *const s_codecs[] = { "l16", "opus" };
+
+const char *audio_codec_name(codec_t codec)
+{
+    return s_codecs[codec];
+}
+
+bool audio_codec_parse(const char *name, codec_t *codec)
+{
+    for (uint32_t i = 0; i < sizeof(s_codecs) / sizeof(s_codecs[0]); i++) {
+        if (strcmp(name, s_codecs[i]) == 0) {
+            *codec = (codec_t)i;
+            return true;
+        }
+    }
+    return false;
 }
 
 void audio_set_media_offset(uint32_t ch, uint32_t offset)
@@ -332,6 +431,9 @@ void audio_reset_stats(void)
         jb_reset_stats(&s_ch[ch].jb);
     }
     audio_unlock(key);
+#if OPUS_ENABLED
+    opus_rx_reset_stats();
+#endif
 }
 
 uint32_t audio_read_position(uint32_t ch)
@@ -346,7 +448,7 @@ bool audio_capture(uint32_t ch, int16_t *out, uint8_t *concealed, uint32_t n)
 {
     uint32_t pos = audio_read_position(ch);
     for (uint32_t done = 0; done < n;) {
-        vTaskDelay(pdMS_TO_TICKS(4)); /* 192 samples, the history holds 511 */
+        vTaskDelay(pdMS_TO_TICKS(4)); /* 192 samples, the history holds 8191 */
         uint32_t from = pos;
         uint32_t got  = jb_history(&s_ch[ch].jb, audio_read_position(ch), &pos, out + done,
                                    concealed + done, n - done);
@@ -368,7 +470,7 @@ void audio_ring_map(uint32_t ch, char *out, uint32_t len, uint32_t samples_per_c
         for (uint32_t i = 0; i < samples_per_char; i++, pos++) {
             uint32_t kind = s_ch[ch].jb.cell[pos & JB_MASK] & 3u;
             real += kind == 1u;
-            fill += kind == 2u;
+            fill += kind >= 2u;
         }
         out[c] = real == samples_per_char ? '#' : (real != 0u ? '+' : (fill != 0u ? '~' : '.'));
     }

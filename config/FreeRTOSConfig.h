@@ -29,7 +29,8 @@
 #define configQUEUE_REGISTRY_SIZE               0
 #define configENABLE_BACKWARD_COMPATIBILITY     1 /* portTICK_RATE_MS, used by the lwIP port */
 
-#define configSUPPORT_STATIC_ALLOCATION         0
+#define configSUPPORT_STATIC_ALLOCATION         1 /* large stacks outside of the heap */
+#define configKERNEL_PROVIDED_STATIC_MEMORY     1
 #define configSUPPORT_DYNAMIC_ALLOCATION        1
 #define configTOTAL_HEAP_SIZE                   ((size_t)(40 * 1024))
 #define configUSE_MALLOC_FAILED_HOOK            1
@@ -45,7 +46,7 @@
 #define INCLUDE_xTaskDelayUntil                 1
 #define INCLUDE_vTaskSuspend                    1
 #define INCLUDE_vTaskDelete                     1
-#define INCLUDE_vTaskPrioritySet                0
+#define INCLUDE_vTaskPrioritySet                1
 #define INCLUDE_uxTaskPriorityGet               1
 #define INCLUDE_uxTaskGetStackHighWaterMark     1
 #define INCLUDE_xTaskGetSchedulerState          1

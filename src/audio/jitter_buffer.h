@@ -18,17 +18,18 @@
 
 #include "rtp_parse.h"
 
-#define JB_SIZE          1024u /* samples, power of two */
+#define JB_SIZE          16384u /* samples, power of two */
 #define JB_MASK          (JB_SIZE - 1u)
 #define JB_MAX_AHEAD     (JB_SIZE / 2u) /* furthest writable position */
 #define JB_HISTORY       (JB_SIZE - JB_MAX_AHEAD - 1u) /* played samples still readable */
-#define JB_MAX_PACKET    240u           /* 5 ms at 48 kHz */
+#define JB_MAX_PACKET    2880u          /* 60 ms at 48 kHz, longest Opus frame */
+#define JB_MAX_L16       240u           /* 5 ms */
 #define JB_GUARD         2u  /* cells the DMA may be fetching right now */
 #define JB_PIPELINE      1u  /* DAC holding register, in samples */
 #define JB_OUT_DELAY     2u  /* position fetched next -> output: rest of the current
                                 period, then the holding register */
 #define JB_RAMP          32u /* fade-in length after a gap, in samples */
-#define JB_LATENCY_MAX   400u
+#define JB_LATENCY_MAX   4800u /* 100 ms */
 #define JB_SILENCE       0x8000u /* offset binary mid-scale */
 
 typedef enum {
@@ -66,6 +67,13 @@ typedef struct {
     uint32_t underruns;   /* control tick ran too late */
 } jb_stats_t;
 
+/* Large arrays, kept out of jb_t so that the rest can stay in the fastest memory */
+typedef struct {
+    int16_t pcm[JB_SIZE];  /* samples as received, so that cells can be finalized
+                              again when a late packet shows up */
+    uint8_t cell[JB_SIZE]; /* cell state, see jitter_buffer.c */
+} jb_store_t;
+
 typedef struct {
     /* --- configuration --- */
     uint32_t fs_hz;
@@ -78,11 +86,11 @@ typedef struct {
 
     /* --- ring --- */
     uint16_t *ring;          /* finalized, offset binary, read by the DMA */
-    int16_t   pcm[JB_SIZE];  /* samples as received, so that cells can be
-                                finalized again when a late packet shows up */
-    uint8_t   cell[JB_SIZE]; /* cell state, see jitter_buffer.c */
+    int16_t  *pcm;           /* jb_store_t */
+    uint8_t  *cell;
     uint32_t  walk;          /* next position to finalize */
     uint32_t  released;      /* next position to release after playback */
+    uint32_t  filled;        /* end of the furthest samples written */
     int32_t   last;          /* last finalized value */
     int32_t   fade;          /* decaying value a fade-in starts from */
     uint32_t  ramp;          /* remaining fade-in samples */
@@ -98,6 +106,7 @@ typedef struct {
     uint16_t    seq_next;
     uint8_t     payload_type;
     uint32_t    packet_len;  /* samples */
+    uint32_t    decode_len;  /* time kept to decode a packet, samples */
     uint32_t    last_rx;     /* read position at the last packet */
     uint32_t    last_write;  /* write position of the last packet */
     uint32_t    late_since;
@@ -139,6 +148,7 @@ typedef struct {
     uint32_t    ssrc;
     uint8_t     payload_type;
     uint32_t    packet_len;
+    uint32_t    decode_len;
     uint32_t    latency_cfg;
     uint32_t    margin_min;
     float       latency; /* current packetization + margin + DAC, samples */
@@ -150,20 +160,44 @@ typedef struct {
     float       ppm;
     bool        on_media;
     bool        media_seen; /* media clock available */
-    int32_t     media_lead; /* margin on the media clock, samples; < 4: too late */
+    int32_t     media_lead; /* margin on the media clock once decoded, samples; < 4: too late */
     float       phase;      /* error on the media clock, samples, > 0: late */
     bool        tracking; /* false during fast acquisition */
 } jb_snapshot_t;
 
-void jb_init(jb_t *jb, uint16_t *ring, uint32_t fs_hz, uint32_t period_nom,
+void jb_init(jb_t *jb, uint16_t *ring, jb_store_t *store, uint32_t fs_hz, uint32_t period_nom,
              uint32_t tick_samples);
 
 /*
- * Store one packet. rd is the position the DMA fetches next, frac the elapsed
+ * Store one L16 packet. rd is the position the DMA fetches next, frac the elapsed
  * part [0..1[ of the current sample period. media: media clock at the same time,
  * or NULL.
  */
 void jb_rx(jb_t *jb, const rtp_packet_t *pkt, uint32_t rd, float frac, const jb_media_t *media);
+
+/*
+ * The same in two steps, for a codec. jb_arrival() does all that depends on the
+ * arrival time of a packet of n samples: statistics, clock recovery, alignment.
+ * decode_len is the time it may take to decode, in samples. Returns false if the
+ * packet is useless. jb_write() stores its samples once decoded, in one or several
+ * calls; synthetic ones count as concealed. It returns false if all of them were too
+ * late or already there.
+ */
+bool jb_arrival(jb_t *jb, const rtp_packet_t *pkt, uint32_t n, uint32_t decode_len, uint32_t rd,
+                float frac, const jb_media_t *media, bool *in_order);
+bool jb_write(jb_t *jb, uint32_t ts, const int16_t *pcm, uint32_t n, bool synthetic, uint32_t rd);
+
+/* A packet counted as lost has been found: it was only reordered */
+void jb_found(jb_t *jb);
+
+/* Samples left before 'ts' is fetched by the DMA; negative: played */
+static inline int32_t jb_time_left(const jb_t *jb, uint32_t ts, uint32_t rd)
+{
+    return (int32_t)(ts - jb->ts_offset - rd);
+}
+
+/* Forget the stream: the next packet starts a new one */
+void jb_stop(jb_t *jb);
 
 /* Align the stream again on its next packet, e.g. for a new media clock offset */
 void jb_realign(jb_t *jb);
