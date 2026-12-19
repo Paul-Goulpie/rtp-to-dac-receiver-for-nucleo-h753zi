@@ -22,13 +22,14 @@ TIM7 and PA5; only the reception is shared.
    RTP callback reads the payload directly in the DMA buffer.
 4. Samples are written in the ring at the position given by the RTP timestamp.
    Losses, duplicates and reordering need no special handling.
+   [Opus](opus.md) packets are copied first, then decoded by another task.
 5. The DAC DMA reads the ring continuously. The CPU never copies to the DAC.
 
 ## DMA and interrupts
 
 | Stream | Request | Transfer | Interrupt |
 |--------|---------|----------|-----------|
-| DMA1 S0 | DAC1 ch1 | ring (1024 × 16 bits) → `DHR12L1` | errors only |
+| DMA1 S0 | DAC1 ch1 | ring (16384 × 16 bits) → `DHR12L1` | errors only |
 | DMA1 S1 | TIM6 update | periods (24 × 16 bits) → `TIM6->ARR` | half/full: **250 µs tick** |
 | DMA1 S2 | DAC1 ch2 | ring of channel 2 → `DHR12L2` | errors only |
 | DMA1 S3 | TIM7 update | periods of channel 2 → `TIM7->ARR` | half/full: **250 µs tick** |
@@ -48,13 +49,14 @@ the 12 most significant bits, so no conversion is needed.
 | 1 | audio tick, above the FreeRTOS limit: the kernel never delays it |
 | 5 | `configMAX_SYSCALL_INTERRUPT_PRIORITY` |
 | 6 | Ethernet |
-| 7 | TIM16, capture of the 32 kHz crystal |
+| 7 | TIM16, capture of the 32 kHz crystal; TIM5, Opus wake-up |
 | 8 | UART and its DMA |
 
 | Task | Priority | Role |
 |------|----------|------|
 | `eth_rx` | 6 | reception, lwIP, jitter buffer |
 | `tcpip` | 5 | lwIP timers (DHCP, ARP, IGMP, TCP) |
+| `opus1`, `opus2` | 4, 3 or 2 | [Opus decoding](opus.md), by frame length: up to 5 ms, up to 20 ms, longer |
 | `netmgr` | 2 | PHY polling every 100 ms, LEDs, PTP delay requests and timeouts |
 | `shell` | 1 | debug shell |
 | `web` | 1 | [web interface](web.md): requests and responses |
@@ -168,7 +170,7 @@ The time base is moved ("resync") only when:
 | `ssrc` | the sender restarted |
 | `ts-jump` | timestamp outside of the window |
 | `late` | all packets late for more than 10 ms |
-| `level` | filtered margin 64 samples away from the target, or below 2 samples |
+| `level` | filtered margin away from the target by 64 samples, or half the target if more, or below 2 samples |
 | `config` | latency or packet size changed |
 | `media` | the stream moves to the [PTP time](ptp.md), or that time was set again |
 
@@ -182,7 +184,7 @@ frequency offset of the crystals, which has not changed.
 | ITCM | audio tick code, no cache miss |
 | DTCM | variables, stacks, FreeRTOS heap, lwIP memory: no wait state |
 | D2 SRAM | everything a DMA touches; declared **not cacheable** in the MPU |
-| AXI SRAM | web server buffers (86 KB of 512), cached: never for a DMA |
+| AXI SRAM | web server buffers (86 KB of 512), Opus decoders, stacks and packets (235 KB), origin of each sample (96 KB); cached: never for a DMA |
 
 Cache maintenance is never needed. DMA1, DMA2 and the Ethernet DMA cannot access
 DTCM: a buffer used by one of them must be declared with `DMA_SECTION`.
@@ -191,8 +193,8 @@ Transmission is copied to D2 SRAM. It only concerns ARP, DHCP, IGMP, ping and th
 
 ## Limits
 
-- Two streams, L16 mono 48 kHz only. The payload type is displayed, not checked.
-- Packets up to 240 samples (5 ms), latency up to 400 samples (8.3 ms).
+- Two streams, L16 mono or [Opus](opus.md), 48 kHz. The payload type is displayed, not checked.
+- L16 packets up to 240 samples (5 ms), latency up to 4800 samples (100 ms).
 - 3 exact multicast addresses in the MAC filter, normally IGMP and one for each channel. The others
   (PTP) go through its hash table, so a few foreign groups may reach lwIP, which drops them.
 - No IP fragments (so no `ping` larger than 1472 bytes).

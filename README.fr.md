@@ -2,12 +2,13 @@
 
 *[English version](README.md)*
 
-Restitue deux flux audio RTP indépendants (L16, 48 kHz, mono) sur les deux canaux du
-DAC 12 bits interne d'un STM32H753, avec 1 ms de latence. Le PTP n'est pas nécessaire : la dérive
+Restitue deux flux audio RTP indépendants (L16 ou Opus, 48 kHz, mono) sur les deux canaux du
+DAC 12 bits interne d'un STM32H753, avec 1 ms de latence en L16. Le PTP n'est pas nécessaire : la dérive
 d'horloge entre chaque émetteur et le récepteur est mesurée et compensée localement.
 
 - Deux canaux, chacun avec son flux, son horloge d'échantillonnage et ses réglages
 - Unicast ou **multicast** (IGMPv2), au choix à l'exécution
+- L16, ou **[Opus](docs/fr/opus.md)** en trames de 2,5 à 60 ms, avec masquage des pertes et redondance
 - Horloge d'échantillonnage ajustée par un **sigma-delta sur la période du timer,
   à chaque échantillon, par DMA** : ni rééchantillonnage, ni interruption par
   échantillon
@@ -22,9 +23,9 @@ d'horloge entre chaque émetteur et le récepteur est mesurée et compensée loc
 - FreeRTOS, lwIP, registres CMSIS. Ni projet CubeMX, ni HAL
 - Makefile simple, OpenOCD et GDB
 
-> **État.** Testé sur une NUCLEO-H753ZI (révision V) avec un émetteur GStreamer en
-> liaison Ethernet directe : 1,00 ms sur les deux canaux, aucun paquet perdu, environ
-> 9 % de CPU avec deux flux. Les signaux analogiques n'ont pas été mesurés.
+> **État.** Testé sur une NUCLEO-H753ZI (révision V) avec un émetteur GStreamer et
+> avec la [carte émettrice](docs/fr/tests.md#deux-cartes), à travers un switch : 1,00 ms sur les deux
+> canaux, aucun paquet perdu, environ 9 % de CPU avec deux flux L16. Les signaux analogiques n'ont pas été mesurés.
 > Détails et résultats : [Tests](docs/fr/tests.md).
 
 ## Démarrage rapide
@@ -113,6 +114,8 @@ d'un paquet a déjà 1 ms quand il est émis. Utiliser des paquets de 250 µs. S
 gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
 `audio latency 2000`.
 
+En Opus, le minimum est de 4,7 ms : voir [Flux Opus](docs/fr/opus.md).
+
 ## Documentation
 
 | | Français | English |
@@ -120,22 +123,23 @@ gigue de l'émetteur ou du réseau dépasse la marge, augmenter la latence :
 | Conception : chemin des données, DMA, récupération d'horloge, mémoire | [architecture](docs/fr/architecture.md) | [architecture](docs/en/architecture.md) |
 | Commandes du shell, comment les lire | [shell](docs/fr/shell.md) | [shell](docs/en/shell.md) |
 | Interface web, API HTTP, effet sur l'audio | [web](docs/fr/web.md) | [web](docs/en/web.md) |
+| Flux Opus : usage, latence, pertes, limites | [opus](docs/fr/opus.md) | [opus](docs/en/opus.md) |
 | Synchronisation PTP : usage, conditions, résultats | [ptp](docs/fr/ptp.md) | [ptp](docs/en/ptp.md) |
 | Tests, premier démarrage, débogage | [tests](docs/fr/tests.md) | [testing](docs/en/testing.md) |
 
 ## Organisation
 
-    src/audio    jitter buffer (C portable), pilote DAC/timer/DMA, analyse RTP
+    src/audio    jitter buffer (C portable), pilote DAC/timer/DMA, analyse RTP, décodage Opus
     src/net      pilote Ethernet, liaison lwIP, session RTP
     src/shell    console UART, commandes
     src/web      serveur web, API et page
     src/ptp      esclave PTP (cœur portable), compteur de temps du MAC
     src/bsp      horloges, MPU, journal d'événements, profilage, rapport de faute
     config       configuration de FreeRTOS et lwIP
-    tests        simulation sur PC, test de bout en bout sous Renode, tests web et PTP sur carte
+    tests        simulation sur PC, test de bout en bout sous Renode, tests sur une et deux cartes
     tools        émetteur GStreamer avec timestamps PTP
     third_party  sous-modules git
 
 Dépendances (sous-modules) : STM32CubeH7 v1.13.1 (seulement les en-têtes du
-composant et le démarrage), FreeRTOS-Kernel V11.3.3, lwIP 2.2.1, embedded-cli
+composant et le démarrage), FreeRTOS-Kernel V11.3.3, lwIP 2.2.1, Opus 1.6.1, embedded-cli
 v0.1.4.

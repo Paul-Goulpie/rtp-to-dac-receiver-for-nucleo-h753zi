@@ -42,6 +42,35 @@ et les flux inadaptés. Dure environ deux minutes et remet les réglages. Les dr
 servent qu'à ouvrir les ports 319 et 320. `--packet 12 --latency 1000` teste des paquets de
 250 µs. Résultats : [PTP](ptp.md).
 
+## Opus : `tests/board/opus_test.py <adresse>`
+
+Émet des flux Opus produits par libopus (`libopus0`) sur le PC : les six durées de trame, avec et sans pertes, stéréo, voix
+avec redondance, paquets abîmés. Dure environ cinq minutes et remet les réglages. Le décodage est aussi simulé par
+`make test`, avec désordre, changements de durée et 20 000 paquets abîmés. Résultats : [Opus](opus.md).
+
+## Deux cartes
+
+`tests/board/two_boards_test.py <adresse du récepteur> <adresse de l'émetteur>` essaie ce récepteur avec l'émetteur du
+projet `emetteur-audio-adc-rtp-stm32f4` sur une seconde carte. Le PC ne fait que piloter les deux par leur API web.
+L'émetteur joue ses tonalités de test : rien à câbler. Dure environ trois minutes et remet les réglages.
+
+Pour programmer une carte parmi plusieurs : `make flash STLINK=<numéro de série>`, donné par `ls /dev/serial/by-id`.
+
+Deux NUCLEO-H753ZI à travers un switch, deux flux L16, 20 s par ligne (40 s en PTP). Rien de perdu, en retard ni masqué :
+
+| Paquets | Horloge | Latence | Marge minimale | CPU, récepteur / émetteur |
+|---------|---------|---------|----------------|---------------------------|
+| 125 µs | retrouvée | 1,00 ms | 774 sur 855 µs | 17,1 / 15,4 % |
+| 250 µs | retrouvée | 1,00 ms | 692 sur 729 µs | 9,1 / 9,2 % |
+| 500 µs | retrouvée | 1,25 ms | 660 sur 729 µs | 5,1 / 6,2 % |
+| 1 ms | retrouvée | 1,75 ms | 692 sur 729 µs | 3,2 / 4,6 % |
+| 250 µs | PTP, émetteur maître | 1,00 ms | 634 sur 671 µs | 9,3 / 9,3 % |
+
+Sur l'heure PTP : écart de 0,6 µs, trajet de 11,5 µs, erreur audio de 0,3 µs au plus. Le rapport signal sur bruit des
+échantillons reçus est de 86 à 89 dB. Un essai de 12 minutes en paquets de 250 µs sur l'heure PTP (2,8 millions de
+paquets par canal) n'a rien perdu ni masqué. Ces chiffres sont numériques, de la tonalité de l'émetteur aux échantillons
+donnés au DAC.
+
 ## Résultats sur carte
 
 Les tableaux de flux ci-dessous ont été mesurés à 384 MHz, les temps d'exécution aux deux
@@ -101,8 +130,7 @@ Vérifiés aussi : DHCP, ping, filtrage multicast, codes envoyés au DAC avec la
 tonalité de test (lus par SWD), programmation et GDB.
 
 **Non vérifiés :** les signaux analogiques sur PA4 et PA5 (niveau, bruit, distorsion,
-diaphonie), deux émetteurs d'horloges différentes (seulement dans Renode), un réseau avec switchs et autre trafic, des durées de plus d'une minute, une autre
-carte.
+diaphonie), deux émetteurs d'horloges différentes (seulement dans Renode), un réseau chargé.
 
 ## Vérifications au démarrage
 

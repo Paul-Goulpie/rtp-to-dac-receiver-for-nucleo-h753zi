@@ -19,7 +19,8 @@ arrows browse the history, `help <command>` gives details.
 | `rtp [1\|2] off` | stop listening |
 | `net dhcp` | automatic address |
 | `net static <ip> [mask] [gateway]` | fixed address |
-| `audio [1\|2] latency <us> [min margin us]` | 250 to 8000 µs |
+| `audio [1\|2] codec l16\|opus` | what the sender uses, see [Opus](opus.md) |
+| `audio [1\|2] latency <us> [min margin us]` | 250 to 100000 µs, margin up to 50000 |
 | `audio [1\|2] volume <0-100>` | 87 % by default, see below |
 | `audio [1\|2] tone <Hz>` / `... tone off` | test signal, without network |
 | `ptp` / `ptp on` / `ptp off` | [PTP slave](ptp.md): state / start / stop |
@@ -56,7 +57,7 @@ The lines 2 to 5 are repeated for each channel. The first line that stops counti
 |---------|--------------|
 | `ethernet rx` does not move | cable, switch, group not forwarded (IGMP snooping) |
 | `rx` increases, `datagrams` does not | wrong port or address |
-| `not rtp` or `bad size` increases | other protocol, or packets over 5 ms |
+| `not rtp` or `bad size` increases | other protocol, L16 packets over 5 ms, or wrong codec |
 | `lost` increases | losses in the network |
 | `late` increases, or the lowest margin is close to 0 | jitter above the margin: raise the latency |
 | `starved` increases | `eth_rx` does not run often enough |

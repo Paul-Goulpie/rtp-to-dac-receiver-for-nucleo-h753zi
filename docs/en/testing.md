@@ -39,6 +39,34 @@ The PC acts as a PTP master and sends two streams whose timestamps follow its ti
 return of the master, time changes, unsuitable streams. Takes about two minutes and puts the settings back.
 Root is only used to open ports 319 and 320. `--packet 12 --latency 1000` tests 250 µs packets. Results: [PTP](ptp.md).
 
+## Opus: `tests/board/opus_test.py <address>`
+
+Sends Opus streams made by libopus (`libopus0`) on the PC: the six frame lengths, with and without loss, stereo, voice with
+redundancy, damaged packets. Takes about five minutes and puts the settings back. The decoder is also simulated by
+`make test`, with reordering, frame length changes and 20,000 damaged packets. Results: [Opus](opus.md).
+
+## Two boards
+
+`tests/board/two_boards_test.py <receiver address> <sender address>` checks this receiver with the sender of the
+`emetteur-audio-adc-rtp-stm32f4` project on a second board. The PC only drives both through their web API. The sender
+plays its test tones, so nothing has to be wired. Takes about three minutes and puts the settings back.
+
+To program one of several boards: `make flash STLINK=<serial number>`, from `ls /dev/serial/by-id`.
+
+Two NUCLEO-H753ZI through a switch, two L16 streams, 20 s for each line (40 s with PTP). Nothing lost, late or concealed:
+
+| Packets | Clock | Latency | Lowest margin | CPU, receiver / sender |
+|---------|-------|---------|---------------|------------------------|
+| 125 µs | recovered | 1.00 ms | 774 of 855 µs | 17.1 / 15.4 % |
+| 250 µs | recovered | 1.00 ms | 692 of 729 µs | 9.1 / 9.2 % |
+| 500 µs | recovered | 1.25 ms | 660 of 729 µs | 5.1 / 6.2 % |
+| 1 ms | recovered | 1.75 ms | 692 of 729 µs | 3.2 / 4.6 % |
+| 250 µs | PTP, sender as master | 1.00 ms | 634 of 671 µs | 9.3 / 9.3 % |
+
+On the PTP time: offset 0.6 µs, path delay 11.5 µs, audio error 0.3 µs at most. The SNR of the samples received is 86 to
+89 dB. A run of 12 minutes with 250 µs packets on the PTP time
+(2.8 million packets for each channel) lost and concealed nothing. These figures are digital, from the sender's tone to the samples given to the DAC.
+
 ## Results on a board
 
 The tables of streams below were measured at 384 MHz, the execution times at both clocks.
@@ -95,8 +123,8 @@ Also checked: DHCP, ping, multicast filtering, the codes sent to the DAC with th
 test tone (read through SWD), flashing and GDB.
 
 **Not checked:** the analog signals on PA4 and PA5 (level, noise, distortion,
-crosstalk), two senders with different clocks (only in Renode), a network with
-switches and other traffic, runs longer than one minute, another board.
+crosstalk), two senders with different clocks (only in Renode), a network with heavy
+traffic.
 
 ## Power-up checklist
 

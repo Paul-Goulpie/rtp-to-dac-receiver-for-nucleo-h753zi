@@ -23,13 +23,14 @@ ring, avec TIM7 et PA5 ; seule la réception est commune.
 4. Les échantillons sont écrits dans le ring à la position donnée par le
    timestamp RTP. Pertes, doublons et désordre ne demandent aucun traitement
    particulier.
+   Les paquets [Opus](opus.md) sont d'abord copiés, puis décodés par une autre tâche.
 5. Le DMA du DAC lit le ring en continu. Le CPU ne copie jamais vers le DAC.
 
 ## DMA et interruptions
 
 | Flux | Requête | Transfert | Interruption |
 |------|---------|-----------|--------------|
-| DMA1 S0 | DAC1 ch1 | ring (1024 × 16 bits) → `DHR12L1` | erreurs seulement |
+| DMA1 S0 | DAC1 ch1 | ring (16384 × 16 bits) → `DHR12L1` | erreurs seulement |
 | DMA1 S1 | TIM6 update | périodes (24 × 16 bits) → `TIM6->ARR` | moitié/fin : **tick de 250 µs** |
 | DMA1 S2 | DAC1 ch2 | ring du canal 2 → `DHR12L2` | erreurs seulement |
 | DMA1 S3 | TIM7 update | périodes du canal 2 → `TIM7->ARR` | moitié/fin : **tick de 250 µs** |
@@ -50,13 +51,14 @@ aligné à gauche garde les 12 bits de poids fort : aucune conversion à faire.
 | 1 | tick audio, au-dessus de la limite FreeRTOS : le noyau ne le retarde jamais |
 | 5 | `configMAX_SYSCALL_INTERRUPT_PRIORITY` |
 | 6 | Ethernet |
-| 7 | TIM16, capture du quartz 32 kHz |
+| 7 | TIM16, capture du quartz 32 kHz ; TIM5, réveil du décodage Opus |
 | 8 | UART et son DMA |
 
 | Tâche | Priorité | Rôle |
 |-------|----------|------|
 | `eth_rx` | 6 | réception, lwIP, jitter buffer |
 | `tcpip` | 5 | temporisations lwIP (DHCP, ARP, IGMP, TCP) |
+| `opus1`, `opus2` | 4, 3 ou 2 | [décodage Opus](opus.md), selon la trame : jusqu'à 5 ms, jusqu'à 20 ms, plus longue |
 | `netmgr` | 2 | lecture du PHY toutes les 100 ms, LED, demandes de délai et temporisations PTP |
 | `shell` | 1 | shell de debug |
 | `web` | 1 | [interface web](web.md) : requêtes et réponses |
@@ -178,7 +180,7 @@ La base de temps n'est déplacée (« resync ») que dans ces cas :
 | `ssrc` | l'émetteur a redémarré |
 | `ts-jump` | timestamp hors de la fenêtre |
 | `late` | tous les paquets en retard depuis plus de 10 ms |
-| `level` | marge filtrée à 64 échantillons de la cible, ou sous 2 échantillons |
+| `level` | marge filtrée à 64 échantillons de la cible, ou à la moitié de la cible si c'est plus, ou sous 2 échantillons |
 | `config` | latence ou taille de paquet modifiée |
 | `media` | le flux passe à l'[heure PTP](ptp.md), ou cette heure a été réglée de nouveau |
 
@@ -192,7 +194,7 @@ l'écart de fréquence des quartz, qui n'a pas changé.
 | ITCM | code du tick audio, sans défaut de cache |
 | DTCM | variables, piles, tas FreeRTOS, mémoire lwIP : aucun état d'attente |
 | SRAM D2 | tout ce que touche un DMA ; déclarée **non cachée** dans la MPU |
-| SRAM AXI | tampons du serveur web (86 Ko sur 512), cachée : jamais pour un DMA |
+| SRAM AXI | tampons du serveur web (86 Ko sur 512), décodeurs, piles et paquets Opus (235 Ko), origine de chaque échantillon (96 Ko) ; cachée : jamais pour un DMA |
 
 Aucune maintenance de cache n'est nécessaire. DMA1, DMA2 et le DMA Ethernet
 n'accèdent pas à la DTCM : un tampon utilisé par l'un d'eux doit être déclaré avec
@@ -203,9 +205,9 @@ et l'interface web.
 
 ## Limites
 
-- Deux flux, L16 mono 48 kHz uniquement. Le payload type est affiché, pas vérifié.
-- Paquets de 240 échantillons au plus (5 ms), latence de 400 échantillons au plus
-  (8,3 ms).
+- Deux flux, L16 mono ou [Opus](opus.md), 48 kHz. Le payload type est affiché, pas vérifié.
+- Paquets L16 de 240 échantillons au plus (5 ms), latence de 4800 échantillons au plus
+  (100 ms).
 - 3 adresses multicast exactes dans le filtre du MAC, normalement IGMP et une par canal. Les
   autres (PTP) passent par sa table de hachage : quelques groupes étrangers peuvent donc
   atteindre lwIP, qui les écarte.

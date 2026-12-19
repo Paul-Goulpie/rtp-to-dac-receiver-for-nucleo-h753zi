@@ -88,6 +88,20 @@ paquets de 250 µs à 1 ms de latence et paquets de 1 ms à 3 ms, rien de perdu 
 12 s. Non testés : `ptp4l`, un maître sur une autre machine, d'autres sources que la
 tonalité de test.
 
+### Cartes et PC derrière un switch
+
+Un switch à IGMP snooping oublie un abonné après quelques minutes sans rapport. La carte répète les siens chaque
+minute : aucun routeur ni « querier » IGMP n'est nécessaire.
+
+Certains switchs à IGMP snooping ne comprennent que l'IGMPv2, utilisé par les cartes, et ignorent les rapports IGMPv3
+de Linux. Le PC ne reçoit alors plus le multicast d'un groupe dès qu'une carte le rejoint : s'il est maître PTP, les
+demandes de délai ne lui parviennent pas et la carte reste en `acquiring`. Les scripts de test envoient eux-mêmes le
+rapport IGMPv2. Pour d'autres programmes (`ptp4l`, réception GStreamer), avant de les lancer :
+
+```bash
+sudo sysctl net.ipv4.conf.<interface du PC>.force_igmp_version=2
+```
+
 ## Fonctionnement
 
 ```

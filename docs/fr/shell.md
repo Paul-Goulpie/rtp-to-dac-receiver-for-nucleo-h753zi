@@ -19,7 +19,8 @@ les flèches parcourent l'historique, `help <commande>` donne le détail.
 | `rtp [1\|2] off` | arrête l'écoute |
 | `net dhcp` | adresse automatique |
 | `net static <ip> [masque] [passerelle]` | adresse fixe |
-| `audio [1\|2] latency <us> [marge min us]` | de 250 à 8000 µs |
+| `audio [1\|2] codec l16\|opus` | ce qu'utilise l'émetteur, voir [Opus](opus.md) |
+| `audio [1\|2] latency <us> [marge min us]` | de 250 à 100000 µs, marge de 50000 au plus |
 | `audio [1\|2] volume <0-100>` | 87 % par défaut, voir plus bas |
 | `audio [1\|2] tone <Hz>` / `... tone off` | signal de test, sans réseau |
 | `ptp` / `ptp on` / `ptp off` | [esclave PTP](ptp.md) : état / marche / arrêt |
@@ -57,7 +58,7 @@ Les lignes 2 à 5 sont répétées pour chaque canal. La première ligne qui n'a
 |----------|----------------|
 | `ethernet rx` ne bouge pas | câble, switch, groupe non transmis (IGMP snooping) |
 | `rx` augmente, pas `datagrams` | mauvais port ou mauvaise adresse |
-| `not rtp` ou `bad size` augmente | autre protocole, ou paquets de plus de 5 ms |
+| `not rtp` ou `bad size` augmente | autre protocole, paquets L16 de plus de 5 ms, ou mauvais codec |
 | `lost` augmente | pertes dans le réseau |
 | `late` augmente, ou marge minimale proche de 0 | gigue supérieure à la marge : augmenter la latence |
 | `starved` augmente | `eth_rx` ne s'exécute pas assez souvent |

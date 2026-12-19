@@ -81,6 +81,20 @@ Tested on the board with the first command, and the master of `tests/board/ptp_t
 at 1 ms of latency and 1 ms packets at 3 ms, nothing lost or concealed in 12 s. Not tested: `ptp4l`,
 a master on another machine, other sources than the test tone.
 
+### Boards and PC behind a switch
+
+A switch with IGMP snooping forgets a member after a few minutes without report. The board repeats its own every
+minute, so no IGMP querier is needed.
+
+Some switches with IGMP snooping only understand IGMPv2, used by the boards, and ignore the IGMPv3 reports of Linux.
+The PC then no longer receives the multicast of a group as soon as a board joins it: as a PTP master, it misses
+the delay requests and the board stays in `acquiring`. The test scripts send the IGMPv2 report themselves.
+For other programs (`ptp4l`, GStreamer reception), before starting them:
+
+```bash
+sudo sysctl net.ipv4.conf.<PC interface>.force_igmp_version=2
+```
+
 ## How it works
 
 ```
