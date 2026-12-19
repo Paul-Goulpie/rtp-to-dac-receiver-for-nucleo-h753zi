@@ -10,7 +10,11 @@
 #include "board.h"
 #include "prof.h"
 
-#define STACK_WORDS 4096u /* libopus needs about 10 KB */
+/*
+ * Measured on the board: 10 KB for mono streams, 15.9 KB for stereo ones, 16.4 KB at
+ * most with random packets.
+ */
+#define STACK_WORDS (24u * 1024u / sizeof(StackType_t))
 
 static opus_stream_t s_stream[AUDIO_CHANNELS] AXI_SECTION;
 static StackType_t   s_stack[AUDIO_CHANNELS][STACK_WORDS] AXI_SECTION;

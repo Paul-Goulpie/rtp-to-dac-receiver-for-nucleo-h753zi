@@ -296,8 +296,8 @@ int main(void)
         CHECK(r.snap.stats.resyncs == 0 && r.max_step < 0.2, "without resync nor click");
         snprintf(name, sizeof(name), "%.1f ms, ptp", n / 48.0);
         r = run(&(scenario_t){ name, n, OPUS_APPLICATION_RESTRICTED_LOWDELAY, 96000, 0, 100, 0, 0,
-                               0, 0, 0, n + 300, 12, false, true, 20 });
-        CHECK(r.snap.on_media && fabs(r.lat_ms - (n + 300) / 48.0) < 0.01, "exact latency with ptp");
+                               0, 0, 0, n + 400, 12, false, true, 20 });
+        CHECK(r.snap.on_media && fabs(r.lat_ms - (n + 400) / 48.0) < 0.01, "exact latency with ptp");
         CHECK(r.snap.stats.concealed == 0, "without gap");
     }
 

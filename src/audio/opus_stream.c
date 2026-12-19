@@ -30,8 +30,11 @@ uint32_t opus_stream_samples(const uint8_t *data, uint32_t len)
 
 uint32_t opus_stream_time(uint32_t samples, uint32_t cpu_mhz)
 {
-    /* Measured at 480 MHz, for two channels: 1.7 ms + 4.4 % of the duration, and 20 % more */
-    return (82u + samples * 55u / 1000u) * 480u / cpu_mhz;
+    /*
+     * Worst times at 480 MHz, for two channels: 1.7 ms to hide 2.5 ms, 6.4 ms to decode
+     * 60 ms of stereo at 256 kbit/s. Plus about 10 %.
+     */
+    return (82u + samples * 90u / 1000u) * 480u / cpu_mhz;
 }
 
 void opus_stream_restart(opus_stream_t *s)

@@ -2,7 +2,7 @@
 """Send a test tone with GStreamer, with RTP timestamps that follow the PTP time (AES67).
 
 usage: gst_ptp.py <group or address> --iface <PC interface> [--clock realtime | <domain>]
-                  [--port 5004] [--packet 12] [--freq 440]
+                  [--port 5004] [--packet 12 | --opus 2.5] [--freq 440]
 
 --clock realtime: the PTP master runs on this PC and distributes its system time.
 --clock <domain>: the master is elsewhere, GStreamer synchronizes to it (default: 0).
@@ -40,6 +40,7 @@ def main():
     p.add_argument("--clock", default="0")
     p.add_argument("--port", type=int, default=5004)
     p.add_argument("--packet", type=int, default=12, help="samples, 12 = 250 us")
+    p.add_argument("--opus", choices=("2.5", "5", "10", "20", "40", "60"), help="Opus frames, ms")
     p.add_argument("--freq", type=float, default=440)
     a = p.parse_args()
     if a.clock != "realtime" and not a.clock.isdigit():
@@ -49,13 +50,17 @@ def main():
 
     Gst.init(None)
     clock = get_clock(a.clock, a.iface)
+    if a.opus:
+        a.packet = int(float(a.opus) * 48)
     ptime = a.packet * 10 ** 6 // 48
+    pay = (f"audio/x-raw,format=S16LE,rate=48000,channels=1 ! opusenc frame-size={a.opus} bitrate=96000 "
+           "audio-type=restricted-lowdelay ! rtpopuspay name=pay pt=97 ! " if a.opus else
+           "audio/x-raw,format=S16BE,rate=48000,channels=1 ! "
+           f"rtpL16pay name=pay pt=96 min-ptime={ptime} max-ptime={ptime} ! ")
     # processing-deadline: live sinks wait 20 ms by default, and the packets would be late
     pipeline = Gst.parse_launch(
         f"audiotestsrc is-live=true freq={a.freq} samplesperbuffer={a.packet} ! "
-        "audio/x-raw,format=S16BE,rate=48000,channels=1 ! "
-        f"rtpL16pay name=pay pt=96 min-ptime={ptime} max-ptime={ptime} ! "
-        f"udpsink host={a.host} port={a.port} auto-multicast=true ttl-mc=1 "
+        f"{pay}udpsink host={a.host} port={a.port} auto-multicast=true ttl-mc=1 "
         f"multicast-iface={a.iface} processing-deadline=0")
 
     # Choose the start time, to know the timestamp that goes with it
