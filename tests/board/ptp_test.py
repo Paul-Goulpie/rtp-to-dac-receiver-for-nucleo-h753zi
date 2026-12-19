@@ -57,9 +57,22 @@ def open_sockets(iface):
             "=4s4si", socket.inet_aton(PTP_GROUP), b"\0" * 4, socket.if_nametoindex(iface)))
         s.setblocking(False)
         socks.append(s)
+    igmp = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_IGMP)
+    igmp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, address)
+    igmp.setsockopt(socket.IPPROTO_IP, socket.IP_OPTIONS, b"\x94\x04\0\0")  # router alert
+    socks.append(igmp)
     # software timestamps, sent and received, without the packet itself
     socks[0].setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPING, 1 << 1 | 1 << 3 | 1 << 4 | 1 << 11)
     return socks
+
+
+def igmp_report(igmp):
+    """Linux joins in IGMPv3, which some switches ignore: they then keep the answers of the
+    board from this PC. Repeated, since these switches forget a member after a few minutes."""
+    group = socket.inet_aton(PTP_GROUP)
+    total = 0x1600 + sum(struct.unpack(">HH", group))
+    total = (total & 0xFFFF) + (total >> 16)
+    igmp.sendto(struct.pack(">BBH4s", 0x16, 0, ~total & 0xFFFF, group), (PTP_GROUP, 0))
 
 
 def kernel_time(extra):
@@ -82,10 +95,13 @@ def stamp(ns):
 
 def master(socks, log_sync, shift, stop):
     """shift: shared value, ns added to the clock of the PC"""
-    event, general = socks
-    seq, sent, next_sync, next_announce = 0, 0, 0.0, 0.0
+    event, general, igmp = socks
+    seq, next_sync, next_announce, next_report = 0, 0.0, 0.0, 0.0
     while not stop.is_set():
         t = time.monotonic()
+        if t >= next_report:
+            next_report = t + 30
+            igmp_report(igmp)
         if t >= next_announce:
             next_announce = t + 1
             general.sendto(message(11, stamp(0) + struct.pack(">hxBBBHB8sHB", 37, 128, 248, 0xFE,
