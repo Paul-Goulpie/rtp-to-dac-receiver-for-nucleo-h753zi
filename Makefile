@@ -195,6 +195,9 @@ $(BUILD)/third_party/%.o: third_party/%.s $(BUILD)/flags
 	@echo "  AS  $<"
 	@$(CC) $(CPU) -g3 -c $< -o $@
 
+# GCC leaves them out of the dependencies, as system headers include them
+$(OBJ): $(wildcard config/*.h config/*/*.h)
+
 # The page is stored compressed and sent as is
 $(BUILD)/index.html.gz: src/web/index.html
 	@mkdir -p $(@D)
