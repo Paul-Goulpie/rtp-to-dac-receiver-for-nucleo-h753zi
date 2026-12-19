@@ -217,7 +217,8 @@ submodules:
 
 # --- Board -----------------------------------------------------------------
 
-OCD := $(OPENOCD) -f openocd/nucleo_h753zi.cfg
+# Several boards connected: make flash STLINK=<serial number>, from ls /dev/serial/by-id
+OCD := $(OPENOCD) $(if $(STLINK),-c "adapter serial $(STLINK)") -f openocd/nucleo_h753zi.cfg
 
 flash: $(ELF)
 	$(OCD) -c "program $(ELF) verify reset exit"
@@ -299,6 +300,7 @@ help:
 	@echo "make PTP=0        build without the PTP slave"
 	@echo "make PTP_START=1  start the PTP slave at power-up (default: 'ptp on' in the shell)"
 	@echo "make flash        program and run"
+	@echo "make flash STLINK=<serial>  choose the board when several are connected"
 	@echo "make erase        mass erase"
 	@echo "make reset        reset the board"
 	@echo "make debug        flash, stop in main() under GDB"
