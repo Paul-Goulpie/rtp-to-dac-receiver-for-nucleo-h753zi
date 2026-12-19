@@ -66,7 +66,8 @@ static bool mdio_wait(void)
     uint32_t t0 = micros();
     while (ETH->MACMDIOAR & ETH_MACMDIOAR_MB) {
         if (micros() - t0 > 1000u) {
-            return false;
+            /* Read again: another task may have run in between, for more than the timeout */
+            return (ETH->MACMDIOAR & ETH_MACMDIOAR_MB) == 0u;
         }
     }
     return true;
