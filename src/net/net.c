@@ -23,6 +23,7 @@
 
 #define RX_BUFFERS     (ETH_RX_DESC + 8u)
 #define NETMGR_PERIOD  pdMS_TO_TICKS(100)
+#define IGMP_REPORT_PERIOD pdMS_TO_TICKS(60000)
 
 /*
  * Zero-copy reception: each DMA buffer has its own custom pbuf. A buffer goes
@@ -260,6 +261,21 @@ static void link_update(void)
     led_set(LED_YELLOW, now.up);
 }
 
+/*
+ * A switch with IGMP snooping forgets a member after a few minutes without report. It is
+ * up to a router to ask for them, and a small network has none.
+ */
+static void membership_update(void)
+{
+    static TickType_t last;
+    if (xTaskGetTickCount() - last >= IGMP_REPORT_PERIOD) {
+        last = xTaskGetTickCount();
+        LOCK_TCPIP_CORE();
+        igmp_report_groups(&s_netif);
+        UNLOCK_TCPIP_CORE();
+    }
+}
+
 static void clock_update(void)
 {
     static bool logged;
@@ -281,6 +297,7 @@ static void netmgr_task(void *arg)
         clock_update();
         if (eth_ok) {
             link_update();
+            membership_update();
 #if PTP_ENABLED
             ptp_poll();
 #endif
