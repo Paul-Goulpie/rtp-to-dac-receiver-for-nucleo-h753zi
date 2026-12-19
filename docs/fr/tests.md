@@ -52,7 +52,8 @@ avec redondance, paquets abîmés. Dure environ cinq minutes et remet les régla
 
 `tests/board/two_boards_test.py <adresse du récepteur> <adresse de l'émetteur>` essaie ce récepteur avec l'émetteur du
 projet `emetteur-audio-adc-rtp-stm32f4` sur une seconde carte. Le PC ne fait que piloter les deux par leur API web.
-L'émetteur joue ses tonalités de test : rien à câbler. Dure environ trois minutes et remet les réglages.
+L'émetteur joue ses tonalités de test : rien à câbler. L16 et Opus ; `--only l16` ou `--only opus` pour un seul.
+Sept minutes avec `--seconds 8`. Les réglages sont remis.
 
 Pour programmer une carte parmi plusieurs : `make flash STLINK=<numéro de série>`, donné par `ls /dev/serial/by-id`.
 
@@ -65,6 +66,18 @@ Deux NUCLEO-H753ZI à travers un switch, deux flux L16, 20 s par ligne (40 s en 
 | 500 µs | retrouvée | 1,25 ms | 660 sur 729 µs | 5,1 / 6,2 % |
 | 1 ms | retrouvée | 1,75 ms | 692 sur 729 µs | 3,2 / 4,6 % |
 | 250 µs | PTP, émetteur maître | 1,00 ms | 634 sur 671 µs | 9,3 / 9,3 % |
+
+Deux flux Opus, 96 kbit/s, complexité 5, horloge retrouvée, 8 s par ligne. Rien de perdu, en retard ni masqué non plus, ni avec des
+durées mélangées, de 24 à 510 kbit/s, à côté d'un flux L16, ou sur l'heure PTP :
+
+| Trames | Latence | Marge minimale | CPU, récepteur / émetteur |
+|--------|---------|----------------|---------------------------|
+| 2,5 ms | 4,7 ms | 2,10 sur 2,16 ms | 17,3 / 33,6 % |
+| 5 ms | 7,4 ms | 2,33 sur 2,40 ms | 11,5 / 24,4 % |
+| 10 ms | 12,9 ms | 2,74 sur 2,85 ms | 8,5 / 20,2 % |
+| 20 ms | 23,8 ms | 3,63 sur 3,75 ms | 6,8 / 17,7 % |
+| 40 ms | 45,6 ms | 5,42 sur 5,54 ms | 6,6 / 17,7 % |
+| 60 ms | 67,4 ms | 7,26 sur 7,37 ms | 6,5 / 17,6 % |
 
 Sur l'heure PTP : écart de 0,6 µs, trajet de 11,5 µs, erreur audio de 0,3 µs au plus. Le rapport signal sur bruit des
 échantillons reçus est de 86 à 89 dB. Un essai de 12 minutes en paquets de 250 µs sur l'heure PTP (2,8 millions de

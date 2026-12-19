@@ -25,7 +25,7 @@ d'horloge entre chaque émetteur et le récepteur est mesurée et compensée loc
 
 > **État.** Testé sur une NUCLEO-H753ZI (révision V) avec un émetteur GStreamer et
 > avec la [carte émettrice](docs/fr/tests.md#deux-cartes), à travers un switch : 1,00 ms sur les deux
-> canaux, aucun paquet perdu, environ 9 % de CPU avec deux flux L16. Les signaux analogiques n'ont pas été mesurés.
+> canaux en L16, 4,7 ms en Opus, aucun paquet perdu, environ 9 % de CPU avec deux flux L16. Les signaux analogiques n'ont pas été mesurés.
 > Détails et résultats : [Tests](docs/fr/tests.md).
 
 ## Démarrage rapide

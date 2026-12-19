@@ -23,7 +23,7 @@ clock drift between each sender and the receiver is measured and compensated loc
 
 > **Status.** Tested on a NUCLEO-H753ZI (silicon revision V) with a GStreamer
 > sender and with the [sender board](docs/en/testing.md#two-boards), through a switch: 1.00 ms on
-> both channels, no packet lost, about 9 % CPU with two L16 streams. The analog signals have not been measured.
+> both channels in L16, 4.7 ms in Opus, no packet lost, about 9 % CPU with two L16 streams. The analog signals have not been measured.
 > Details and results: [Testing](docs/en/testing.md).
 
 ## Quick start

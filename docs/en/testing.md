@@ -49,7 +49,8 @@ redundancy, damaged packets. Takes about five minutes and puts the settings back
 
 `tests/board/two_boards_test.py <receiver address> <sender address>` checks this receiver with the sender of the
 `emetteur-audio-adc-rtp-stm32f4` project on a second board. The PC only drives both through their web API. The sender
-plays its test tones, so nothing has to be wired. Takes about three minutes and puts the settings back.
+plays its test tones, so nothing has to be wired. L16 and Opus; `--only l16` or `--only opus` for one of them.
+Seven minutes with `--seconds 8`. The settings are put back.
 
 To program one of several boards: `make flash STLINK=<serial number>`, from `ls /dev/serial/by-id`.
 
@@ -62,6 +63,18 @@ Two NUCLEO-H753ZI through a switch, two L16 streams, 20 s for each line (40 s wi
 | 500 µs | recovered | 1.25 ms | 660 of 729 µs | 5.1 / 6.2 % |
 | 1 ms | recovered | 1.75 ms | 692 of 729 µs | 3.2 / 4.6 % |
 | 250 µs | PTP, sender as master | 1.00 ms | 634 of 671 µs | 9.3 / 9.3 % |
+
+Two Opus streams, 96 kbit/s, complexity 5, recovered clock, 8 s for each line. Nothing lost, late or concealed either, nor with
+mixed lengths, from 24 to 510 kbit/s, next to an L16 stream, or on the PTP time:
+
+| Frames | Latency | Lowest margin | CPU, receiver / sender |
+|--------|---------|---------------|------------------------|
+| 2.5 ms | 4.7 ms | 2.10 of 2.16 ms | 17.3 / 33.6 % |
+| 5 ms | 7.4 ms | 2.33 of 2.40 ms | 11.5 / 24.4 % |
+| 10 ms | 12.9 ms | 2.74 of 2.85 ms | 8.5 / 20.2 % |
+| 20 ms | 23.8 ms | 3.63 of 3.75 ms | 6.8 / 17.7 % |
+| 40 ms | 45.6 ms | 5.42 of 5.54 ms | 6.6 / 17.7 % |
+| 60 ms | 67.4 ms | 7.26 of 7.37 ms | 6.5 / 17.6 % |
 
 On the PTP time: offset 0.6 µs, path delay 11.5 µs, audio error 0.3 µs at most. The SNR of the samples received is 86 to
 89 dB. A run of 12 minutes with 250 µs packets on the PTP time
