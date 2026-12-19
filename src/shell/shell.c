@@ -18,13 +18,14 @@
 #include "evlog.h"
 #include "fmt.h"
 #include "net.h"
+#include "opus_rx.h"
 #include "prof.h"
 #include "ptp.h"
 #include "rtp_session.h"
 #include "scope.h"
 
 #define CLI_BUFFER_SIZE 2048u
-#define MAX_TASKS       8u
+#define MAX_TASKS       12u
 #define MAP_CHARS       24u /* buffer gauge, 4 samples per character */
 #define KEY_CTRL_C      0x03
 
@@ -263,20 +264,40 @@ static void print_why_not_ptp(const jb_snapshot_t *s)
     }
 }
 
+static void print_codec(uint32_t ch)
+{
+    codec_t codec = audio_get_codec(ch);
+    out("codec    : %s", audio_codec_name(codec));
+#if OPUS_ENABLED
+    if (codec == CODEC_OPUS) {
+        opus_stats_t o;
+        opus_rx_get(ch, &o);
+        out(", decoded %lu, hidden %lu (%lu with redundancy), too late %lu, errors %lu, overflow %lu",
+            U(o.decoded), U(o.hidden), U(o.fec), U(o.too_late), U(o.errors), U(o.overflow));
+    }
+#endif
+    out("\r\n");
+}
+
 static void print_audio(uint32_t ch, const jb_snapshot_t *s)
 {
+    print_codec(ch);
     out("latency  : %s ms configured", fix(SAMPLES_TO_MS(s->latency_cfg), 2).s);
     if (s->active) {
         out(", %s ms now (packet %s + margin %s + dac %s)", fix(SAMPLES_TO_MS(s->latency), 2).s,
             fix(SAMPLES_TO_MS(s->packet_len), 2).s, fix(SAMPLES_TO_MS(s->margin_f), 2).s,
             fix(SAMPLES_TO_MS(JB_PIPELINE), 2).s);
     }
-    out("\r\nmargin   : target %s us, minimum %s us\r\n", fix(SAMPLES_TO_US(s->target), 0).s,
+    out("\r\nmargin   : target %s us, minimum %s us", fix(SAMPLES_TO_US(s->target), 0).s,
         fix(SAMPLES_TO_US(s->margin_min), 0).s);
+    if (s->active && s->decode_len != 0u) {
+        out(" + %s us to decode", fix(SAMPLES_TO_US(s->decode_len), 0).s);
+    }
+    out("\r\n");
     if (s->active) {
         out("jitter   : %s us\r\n", fix(SAMPLES_TO_US(s->jitter), 1).s);
         if ((float)(s->packet_len + JB_PIPELINE) + s->target > (float)s->latency_cfg) {
-            out("note     : packets are too long for this latency, see 'help audio'\r\n");
+            out("note     : this latency cannot be reached with these packets, see 'help audio'\r\n");
         }
     }
     if (s->on_media) {
@@ -369,6 +390,10 @@ static void print_stages(uint32_t ch)
     out("..%s], resyncs %lu (last: %s)\r\n", fix(s.margin_hi, 1).s, U(s.stats.resyncs),
         jb_resync_name(s.resync_last));
     out("            |%s| # audio  ~ concealed  . empty\r\n", map);
+    if (audio_get_codec(ch) == CODEC_OPUS) {
+        out("  ");
+        print_codec(ch);
+    }
     out("5 dac       concealed %lu samples in %lu gaps, tick overruns %lu, clock %s ppm\r\n",
         U(s.stats.concealed), U(s.stats.gaps), U(s.stats.underruns), fix(s.ppm, 2).s);
 }
@@ -399,7 +424,8 @@ static void cmd_prof(EmbeddedCli *cli, char *args, void *ctx)
 {
     (void)cli; (void)args; (void)ctx;
     static const char *const names[PROF_COUNT] = {
-        "eth irq -> task", "lwIP input", "rtp + buffer", "audio tick", "web send",
+        "eth irq -> task", "lwIP input", "rtp + buffer", "audio tick", "opus decode",
+        "opus conceal", "web send",
     };
     const float us = 1e6f / (float)CPU_HZ;
     out("stage             last us    avg us    max us       count\r\n");
@@ -716,18 +742,23 @@ static void cmd_audio(EmbeddedCli *cli, char *args, void *ctx)
     const char *a = arg(args, at);
     const char *value = arg(args, at + 1u);
     uint32_t v, m;
+    codec_t codec;
 
     if (*a == '\0') {
         print_channels(given, print_audio);
-    } else if (strcmp(a, "latency") == 0 && parse_u32(value, 8000u, &v) && v >= 250u) {
+    } else if (strcmp(a, "latency") == 0 && parse_u32(value, AUDIO_LATENCY_MAX_US, &v) && v >= 250u) {
         jb_snapshot_t s;
         audio_get(ch, &s, false);
         m = SAMPLES_TO_US(s.margin_min);
-        if (*arg(args, at + 2u) != '\0' && !parse_u32(arg(args, at + 2u), 4000u, &m)) {
+        if (*arg(args, at + 2u) != '\0' && !parse_u32(arg(args, at + 2u), AUDIO_MARGIN_MAX_US, &m)) {
             out("invalid margin\r\n");
             return;
         }
         audio_set_latency(ch, US_TO_SAMPLES(v), US_TO_SAMPLES(m));
+    } else if (strcmp(a, "codec") == 0 && audio_codec_parse(value, &codec)) {
+        if (!audio_set_codec(ch, codec)) {
+            out("not in this build (OPUS=0)\r\n");
+        }
     } else if (strcmp(a, "volume") == 0 && parse_u32(value, 100u, &v)) {
         audio_set_volume(ch, v);
     } else if (strcmp(a, "tone") == 0 && strcmp(value, "off") == 0) {
@@ -735,7 +766,7 @@ static void cmd_audio(EmbeddedCli *cli, char *args, void *ctx)
     } else if (strcmp(a, "tone") == 0 && parse_u32(value, AUDIO_FS_HZ / 2u, &v)) {
         audio_set_tone(ch, v);
     } else {
-        out("usage: audio [1|2] [latency <us> [min margin us] | volume <0-100> | tone <Hz>|off]\r\n");
+        out("usage: audio [1|2] [codec l16|opus | latency <us> [min margin us] | volume <0-100> | tone <Hz>|off]\r\n");
     }
 }
 
@@ -787,8 +818,10 @@ static const CliCommandBinding s_commands[] = {
              "\trtp [1|2] unicast [port]\r\n\trtp [1|2] multicast <group> [port]\r\n\trtp [1|2] off\r\n"
              "\tSettings apply to channel 1 when no channel is given", true, NULL, cmd_rtp },
     { "audio", "Audio settings\r\n"
+               "\taudio [1|2] codec l16|opus: what the sender uses. Opus frames of 2.5 to 60 ms\r\n"
                "\taudio [1|2] latency <us> [min margin us]: packet + margin + DAC. The margin never goes\r\n"
-               "\t  below its minimum, so 1 ms needs packets of 500 us or less\r\n"
+               "\t  below its minimum, so 1 ms needs packets of 500 us or less.\r\n"
+               "\t  Opus adds the time to decode: 2.5 ms frames play with 4.7 ms\r\n"
                "\taudio [1|2] volume <0-100>\r\n\taudio [1|2] tone <Hz>|off: test signal\r\n"
                "\tSettings apply to channel 1 when no channel is given", true, NULL, cmd_audio },
 #if PTP_ENABLED
@@ -821,7 +854,7 @@ static void shell_task(void *param)
     TickType_t last_watch = 0;
 
     console_set_reader(xTaskGetCurrentTaskHandle());
-    out("\r\n\r\nRTP L16 receiver, NUCLEO-H753ZI - type 'help'\r\n");
+    out("\r\n\r\nRTP receiver, NUCLEO-H753ZI - type 'help'\r\n");
     embeddedCliProcess(s_cli);
 
     for (;;) {

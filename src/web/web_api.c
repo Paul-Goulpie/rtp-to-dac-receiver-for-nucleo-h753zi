@@ -12,6 +12,7 @@
 #include "clock_cal.h"
 #include "fmt.h"
 #include "net.h"
+#include "opus_rx.h"
 #include "prof.h"
 #include "ptp.h"
 #include "rtp_session.h"
@@ -65,7 +66,18 @@ static void put_channel(text_t *t, uint32_t ch)
     put(t, ",\"volume\":%lu,\"latency_us\":%s", U(audio_get_volume(ch)),
         fix(SAMPLES_TO_US(s.latency_cfg), 0).s);
     put(t, ",\"margin_min_us\":%s", fix(SAMPLES_TO_US(s.margin_min), 0).s);
+    put(t, ",\"codec\":\"%s\"", audio_codec_name(audio_get_codec(ch)));
+#if OPUS_ENABLED
+    if (audio_get_codec(ch) == CODEC_OPUS) {
+        opus_stats_t o;
+        opus_rx_get(ch, &o);
+        put(t, ",\"opus\":{\"decoded\":%lu,\"hidden\":%lu,\"fec\":%lu,\"too_late\":%lu",
+            U(o.decoded), U(o.hidden), U(o.fec), U(o.too_late));
+        put(t, ",\"errors\":%lu,\"overflow\":%lu}", U(o.errors), U(o.overflow));
+    }
+#endif
     if (s.active) { /* meaningless without a stream */
+        put(t, ",\"decode_us\":%s", fix(SAMPLES_TO_US(s.decode_len), 0).s);
         put(t, ",\"packet_us\":%s", fix(SAMPLES_TO_US(s.packet_len), 0).s);
         put(t, ",\"now_us\":%s", fix(SAMPLES_TO_US(s.latency), 1).s);
         put(t, ",\"margin_us\":[%s", fix(SAMPLES_TO_US(s.margin_f), 1).s);
@@ -110,7 +122,8 @@ static void put_ptp(text_t *t)
 
 static void get_state(uint8_t *buf, web_response_t *rsp)
 {
-    static const char *const stages[PROF_COUNT] = { "irq", "lwip", "rtp", "tick", "web" };
+    static const char *const stages[PROF_COUNT] = { "irq", "lwip", "rtp", "tick", "decode", "hide",
+                                                     "web" };
     const float us = 1e6f / (float)CPU_HZ;
     text_t t = { .buf = (char *)buf };
 
@@ -245,25 +258,34 @@ static const char *set_rtp(const params_t *p)
 static const char *set_audio(const params_t *p)
 {
     uint32_t ch, volume, latency, margin, tone;
+    char     name[8];
+    codec_t  codec;
     if (!param_channel(p, &ch)) {
         return "invalid channel";
     }
     /* Check everything before any change */
     int has_volume  = param_u32(p, "volume", 0, 100, &volume);
-    int has_latency = param_u32(p, "latency", 250, 8000, &latency);
-    int has_margin  = param_u32(p, "margin", 0, 4000, &margin);
+    int has_latency = param_u32(p, "latency", 250, AUDIO_LATENCY_MAX_US, &latency);
+    int has_margin  = param_u32(p, "margin", 0, AUDIO_MARGIN_MAX_US, &margin);
     int has_tone    = param_u32(p, "tone", 0, AUDIO_FS_HZ / 2u, &tone);
+    bool has_codec  = http_param(p->s, p->len, "codec", name, sizeof(name));
+    if (has_codec && !audio_codec_parse(name, &codec)) {
+        return "codec: l16 or opus";
+    }
     if (has_volume < 0) {
         return "volume: 0 to 100 %";
     }
     if (has_latency < 0) {
-        return "latency: 250 to 8000 us";
+        return "latency: 250 to 100000 us";
     }
     if (has_margin < 0) {
-        return "minimum margin: 0 to 4000 us";
+        return "minimum margin: 0 to 50000 us";
     }
     if (has_tone < 0) {
         return "tone: 0 to 24000 Hz";
+    }
+    if (has_codec && !audio_set_codec(ch, codec)) {
+        return "opus is not in this build";
     }
     if (has_volume) {
         audio_set_volume(ch, volume);
