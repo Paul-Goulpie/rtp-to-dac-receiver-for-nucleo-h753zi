@@ -87,7 +87,7 @@ static opus_slot_t *oldest(opus_stream_t *s)
             if (p->epoch != s->epoch) {
                 p->used = false;
             }
-        } else if (s->synced && (int32_t)(p->ts - s->next) < 0) {
+        } else if (s->synced && (int32_t)(p->ts + p->samples - s->next) <= 0) {
             s->stats.too_late++;
             p->used = false;
         } else if (best == NULL || (int32_t)(p->ts - best->ts) < 0) {
@@ -136,7 +136,11 @@ opus_step_t opus_stream_step(opus_stream_t *s, bool expired, opus_out_t *out)
         s->hidden_run = 0;
     }
 
-    if (p == NULL || p->ts != s->next) { /* missing */
+    /*
+     * A packet may overlap what precedes: some senders subtract the delay of the encoder
+     * from the timestamps after the first packet. It is the next one all the same.
+     */
+    if (p == NULL || (int32_t)(p->ts - s->next) > 0) { /* missing */
         uint32_t gap = p != NULL ? p->ts - s->next : s->frame;
         uint32_t n   = (gap < s->frame ? gap : s->frame) / SHORTEST * SHORTEST;
         if (s->hidden_run < OPUS_HIDE_MAX && n != 0u) {
@@ -159,7 +163,7 @@ opus_step_t opus_stream_step(opus_stream_t *s, bool expired, opus_out_t *out)
     } else {
         s->stats.decoded++;
     }
-    s->next      += p->samples;
+    s->next       = p->ts + p->samples;
     s->frame      = p->samples;
     s->last_seq   = p->seq;
     s->hidden_run = 0;

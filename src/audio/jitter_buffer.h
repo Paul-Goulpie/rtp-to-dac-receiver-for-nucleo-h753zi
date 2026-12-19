@@ -104,6 +104,7 @@ typedef struct {
     uint32_t    ssrc;
     uint32_t    ts_offset;
     uint16_t    seq_next;
+    uint32_t    ts_next;     /* end of the last packet in order */
     uint8_t     payload_type;
     uint32_t    packet_len;  /* samples */
     uint32_t    decode_len;  /* time kept to decode a packet, samples */

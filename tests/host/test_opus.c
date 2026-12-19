@@ -39,6 +39,7 @@ typedef struct {
     uint32_t latency, margin;
     bool     fec, ptp;
     double   seconds;
+    uint32_t preskip; /* subtracted from the timestamps after the first packet */
 } scenario_t;
 
 typedef struct {
@@ -138,7 +139,7 @@ static result_t run(const scenario_t *s)
             }
             dgram_t *d = &q[qh % MAXQ];
             d->len  = (uint32_t)opus_encode(enc, x, (int)s->frame, d->data, sizeof(d->data));
-            d->ts   = ts0 + k;
+            d->ts   = ts0 + k - (k != 0 ? s->preskip : 0u);
             d->seq  = seq++;
             d->ssrc = ssrc;
             /* Some packets on their way, so that they can be swapped */
@@ -328,6 +329,15 @@ int main(void)
                            0, 0, 0, 8, 48, 12, false, false, 20 });
     CHECK(r.snap.stats.resyncs == 1 && r.snap.resync_last == JB_RESYNC_SSRC, "ssrc resync");
     CHECK(r.late_concealed == 0 && r.snr_db > 20.0, "must recover");
+
+    for (int i = 0; i < 6; i++) {
+        snprintf(name, sizeof(name), "%.1f ms, pre-skip", frames[i] / 48.0);
+        r = run(&(scenario_t){ name, frames[i], OPUS_APPLICATION_RESTRICTED_LOWDELAY, 96000, 0, 100, 0, 0,
+                               0, 0, 0, 48, 12, false, false, 5, 120 });
+        /* 2.5 ms: the second packet has the timestamp of the first one */
+        CHECK(r.opus.hidden == 0 && r.opus.too_late == 0 && r.snap.stats.resyncs == 1 &&
+              r.snap.stats.concealed <= opus_stream_time(frames[i], 480) + 24u && r.max_step < 0.2, "overlapping start");
+    }
 
     test_damaged();
 

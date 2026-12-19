@@ -259,7 +259,7 @@ $(BUILD)/host/%.o: %.c
 
 $(BUILD)/test_opus: tests/host/test_opus.c src/audio/jitter_buffer.c src/audio/opus_stream.c $(HOST_OPUS) $(wildcard src/audio/*.h)
 	@mkdir -p $(@D)
-	$(HOSTCC) -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc/audio -I$(OPUS_DIR)/include $(filter %.c,$^) $(HOST_OPUS) -lm -o $@
+	$(HOSTCC) -O2 -g -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -Isrc/audio -I$(OPUS_DIR)/include $(filter %.c,$^) $(HOST_OPUS) -lm -o $@
 
 $(BUILD)/test_scope: tests/host/test_scope.c src/shell/scope.c src/shell/scope.h
 	@mkdir -p $(@D)

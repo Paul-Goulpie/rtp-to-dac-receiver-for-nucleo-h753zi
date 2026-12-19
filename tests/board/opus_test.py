@@ -146,9 +146,10 @@ def main():
                       c["resyncs"] == 0, f"channel {i + 1} in time: {c['concealed']} samples, {o['hidden']} x {n}")
         f = 60, 2.5
         clean(*run(b, f, a.seconds, "60 ms and 2.5 ms"), f, a.margin)
+        # A packet must fit in one Ethernet frame: 60 ms at 256 kbit/s would not
         for frame in 2.5, 20, 60:
             f = frame, frame
-            clean(*run(b, f, a.seconds, f"{frame:g} ms, stereo", bitrate=256000, channels=2), f, a.margin)
+            clean(*run(b, f, a.seconds, f"{frame:g} ms, stereo", bitrate=256000 if frame < 60 else 128000, channels=2), f, a.margin)
         f = 2.5, 20
         end, _ = run(b, f, a.seconds, "2.5 ms and 20 ms, 3 % loss", loss=0.03)
         check(all(abs(c["concealed"] - c["opus"]["hidden"] * n) <= 2 * n

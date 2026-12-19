@@ -357,6 +357,14 @@ bool jb_arrival(jb_t *jb, const rtp_packet_t *pkt, uint32_t n, uint32_t decode_l
         jb->jitter     = 0.0f;
     } else {
         int16_t delta = (int16_t)(pkt->seq - jb->seq_next);
+        if (delta == 0 && !jb->on_media && (int32_t)(pkt->timestamp - jb->ts_next) < 0 &&
+            jb->resync_req == JB_RESYNC_NONE) {
+            /*
+             * The sender moved its timestamps back. Those of Opus often do after the first
+             * packet, by the delay of the encoder: the margin would be too short from now on.
+             */
+            jb->resync_req = JB_RESYNC_TS_JUMP;
+        }
         if (delta >= 0) {
             jb->stats.lost += (uint32_t)delta;
             jb->seq_next = (uint16_t)(pkt->seq + 1u);
@@ -407,6 +415,7 @@ bool jb_arrival(jb_t *jb, const rtp_packet_t *pkt, uint32_t n, uint32_t decode_l
     jb->late_run = false;
 
     if (*in_order) {
+        jb->ts_next = pkt->timestamp + n;
         pos         = pkt->timestamp - jb->ts_offset;
         ahead       = (int32_t)(pos - rd);
         float phase = jb->on_media ? media_phase(jb, media, rd, frac) : 0.0f;
