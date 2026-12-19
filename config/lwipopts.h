@@ -65,6 +65,11 @@ void sys_mark_tcpip_thread(void);
 #define TCP_SND_BUF                     (2 * TCP_MSS)
 #define TCP_SND_QUEUELEN                8
 #define TCP_QUEUE_OOSEQ                 0
+/*
+ * The server closes first and keeps the port of the client for twice this time, 2 minutes
+ * by default. lwIP refuses a new connection from that port until then: the client hangs.
+ */
+#define TCP_MSL                         1000UL
 #define MEMP_NUM_TCP_PCB                10
 #define MEMP_NUM_TCP_PCB_LISTEN         1
 #define MEMP_NUM_TCP_SEG                32

@@ -69,6 +69,26 @@ class Board:
             return out
 
 
+def port_reuse(host):
+    """Two connections from the same port: the board closes first and remembers the first one.
+    Returns the time that the second one took"""
+    port = None
+    for _ in range(2):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("", port or 0))
+            port = s.getsockname()[1]
+            s.settimeout(10)
+            t = time.time()
+            s.connect((host, 80))
+            s.sendall(b"GET /api/state HTTP/1.1\r\nConnection: close\r\n\r\n")
+            while s.recv(4096):
+                pass
+            t = time.time() - t
+        time.sleep(0.3)
+    return t
+
+
 def api(b):
     status, page = b.request("/")
     check(status == 200 and page[:2] == b"\x1f\x8b", f"page, {len(page)} bytes")
@@ -100,6 +120,11 @@ def api(b):
     check(b.request("/api/audio", dict(ch=1, volume=1))[0] == 403, "refused without the X-RTP-DAC header")
     check(b.request("/nothing")[0] == 404, "unknown path")
 
+    try:
+        t = port_reuse(b.host)
+        check(t < 5, f"a client that uses the same port again is served after {t:.1f} s")
+    except OSError as e:
+        check(False, f"a client that uses the same port again: {e}")
     get = b"GET /api/state HTTP/1.1\r\n"
     check(b.raw(get + b"Connection: close\r\n\r\n").startswith(b"HTTP/1.1 200"), "connection: close")
     check(b.raw(*[get[i:i + 5] for i in range(0, len(get), 5)], b"Connection: close\r\n\r\n")
